@@ -20,7 +20,7 @@
 
   <main id="main-panel" class="panel hidden">
     <div class="field">
-      <label for="url-input">Paste video or playlist link</label>
+      <label for="url-input">Paste video or playlist link from YouTube</label>
       <div class="url-row">
         <input id="url-input" type="url" placeholder="https://..." autocomplete="off" spellcheck="false" />
         <button id="find-btn" class="secondary-button" disabled>Find</button>
@@ -75,7 +75,7 @@
         </div>
       </div>
 
-      <button id="download-btn" class="primary-button">Download</button>
+      <button id="download-btn" class="primary-button download-btn">Download</button>
     </div>
 
     <div id="progress-panel" class="progress-panel hidden">
@@ -90,6 +90,22 @@
     <div id="completed-panel" class="completed-panel hidden">
       <p id="completed-message" class="completed-message">✓ Download complete</p>
       <div id="completed-skipped" class="completed-skipped hidden"></div>
+
+      <div id="convert-prompt" class="convert-prompt hidden">
+        <p id="convert-prompt-message"></p>
+        <div class="convert-prompt-actions">
+          <button id="convert-btn" class="secondary-button">Convert</button>
+          <button id="skip-convert-btn" class="link-button">Not now</button>
+        </div>
+      </div>
+
+      <div id="convert-progress" class="convert-progress hidden">
+        <div class="progress-bar-track">
+          <div id="convert-progress-fill" class="progress-bar-fill"></div>
+        </div>
+        <p id="convert-progress-text" class="progress-text"></p>
+      </div>
+
       <button id="open-folder-btn" class="primary-button">Open Folder</button>
       <button id="new-download-btn" class="link-button">Download another</button>
     </div>
@@ -110,6 +126,19 @@
       <p id="current-version" class="current-version"></p>
       <button id="check-update-btn" class="secondary-button">Check for downloader updates</button>
       <p id="update-status" class="update-status"></p>
+
+      <hr class="settings-divider" />
+
+      <p class="settings-section-label">Already downloaded a video that won't play on some devices (car systems, TVs, etc)?</p>
+      <button id="convert-file-btn" class="secondary-button">Convert a video file…</button>
+      <p id="convert-file-status" class="update-status"></p>
+      <div id="convert-file-progress" class="convert-progress hidden">
+        <div class="progress-bar-track">
+          <div id="convert-file-progress-fill" class="progress-bar-fill"></div>
+        </div>
+        <p id="convert-file-progress-text" class="progress-text"></p>
+      </div>
+
       <button id="close-settings-btn" class="link-button">Close</button>
     </div>
   </div>

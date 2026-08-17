@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"os/exec"
 	"strings"
+
+	"JemDownloader/internal/platform"
 )
 
 // Scope controls whether yt-dlp treats a URL as a single video or as a
@@ -173,6 +175,8 @@ func buildSingleResult(info *MediaInfo, hasPlaylistContext bool) *AnalysisResult
 
 func runAndParse(ctx context.Context, ytDlpPath string, args []string) (*MediaInfo, error) {
 	cmd := exec.CommandContext(ctx, ytDlpPath, args...)
+	platform.HideConsoleWindow(cmd)
+	platform.ForceUTF8Env(cmd)
 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

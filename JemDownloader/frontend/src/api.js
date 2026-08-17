@@ -13,6 +13,9 @@ import {
   SaveSettings,
   CheckYtDlpUpdate,
   UpdateYtDlp,
+  ConvertForCompatibility,
+  ChooseVideoFile,
+  ProbeFileCompatibility,
 } from "../wailsjs/go/main/App";
 
 import { EventsOn } from "../wailsjs/runtime/runtime";
@@ -28,11 +31,15 @@ export const api = {
   saveSettings: (settings) => SaveSettings(settings),
   checkYtDlpUpdate: () => CheckYtDlpUpdate(),
   updateYtDlp: () => UpdateYtDlp(),
+  convertForCompatibility: (paths) => ConvertForCompatibility(paths),
+  chooseVideoFile: () => ChooseVideoFile(),
+  probeFileCompatibility: (path) => ProbeFileCompatibility(path),
 
   onDownloadProgress: (handler) => EventsOn("download:progress", handler),
   onDownloadCompleted: (handler) => EventsOn("download:completed", handler),
   onDownloadCancelled: (handler) => EventsOn("download:cancelled", handler),
   onDownloadError: (handler) => EventsOn("download:error", handler),
+  onConversionCompleted: (handler) => EventsOn("conversion:completed", handler),
 };
 
 export function looksLikeHttpUrl(value) {

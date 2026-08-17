@@ -42,7 +42,10 @@ Compress-Archive -Path $DistDir -DestinationPath $ZipPath
 Write-Host "==> Done: $ZipPath"
 
 Write-Host "==> Building installer (Setup.exe) via NSIS"
-wails build -platform windows/amd64 -nsis
+# Per-user install (installs to %LOCALAPPDATA%, no admin required): the
+# default "machine" scope installs to Program Files, which needs admin
+# rights to write to and has caused yt-dlp/ffmpeg to fail without them.
+wails build -platform windows/amd64 -nsis -installscope user
 
 $BuiltInstaller = Join-Path $RootDir "build\bin\$AppName-Windows-amd64-Setup.exe"
 $InstallerDist = Join-Path $RootDir "dist\$AppName-Windows-amd64-Setup.exe"

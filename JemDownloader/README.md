@@ -130,19 +130,25 @@ Produces two artifacts:
   └── data/
   ```
 
-- `dist/JemDownloader-Windows-amd64-Setup.exe` — an NSIS installer that
-  installs to `%PROGRAMFILES64%`, creates Start Menu/Desktop shortcuts, and
-  **includes a working uninstaller** (Add/Remove Programs, or
-  `Uninstall JemDownloader.exe` in the install folder) that removes
-  everything under the install directory. Built from
-  `build/windows/installer/project.nsi`.
+- `dist/JemDownloader-Windows-amd64-Setup.exe` — an NSIS installer built with
+  `-installscope user`, so it installs per-user to
+  `%LOCALAPPDATA%\Programs\JemDownloader` and **never requires admin
+  rights**. This matters beyond convenience: the default machine-wide scope
+  (`%PROGRAMFILES64%`) requires admin rights to write to, and yt-dlp/ffmpeg
+  failed in confusing ways without them (e.g. downloads 403ing, or the
+  compatibility-conversion step silently failing) — always build with
+  `-installscope user` (already the default in `scripts/build-windows.ps1`).
+  It creates Start Menu/Desktop shortcuts and **includes a working
+  uninstaller** (Add/Remove Programs, or `Uninstall JemDownloader.exe` in the
+  install folder) that removes everything under the install directory. Built
+  from `build/windows/installer/project.nsi`.
 
   Known limitation: because the install directory (which currently also
   holds `data/` — settings, logs, the download archive) is wiped by both
   uninstall *and* a reinstall-to-upgrade, settings don't survive an
   installer-based upgrade today. Moving the installed (non-portable)
-  build's data directory to `%LOCALAPPDATA%\JemDownloader` would fix this;
-  it's called out as follow-up work, not yet implemented.
+  build's data directory to a dedicated per-user data folder would fix
+  this; it's called out as follow-up work, not yet implemented.
 
   Known build-environment quirk: `project.nsi` sets `Unicode false`. NSIS's
   own Unicode mode crashes `makensis` when built *on macOS*

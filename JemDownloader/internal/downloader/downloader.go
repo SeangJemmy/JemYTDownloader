@@ -7,8 +7,11 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"path/filepath"
 	"sync"
 	"time"
+
+	"JemDownloader/internal/platform"
 )
 
 var (
@@ -61,6 +64,7 @@ func (d *Downloader) Run(ctx context.Context, ytDlpPath string, args []string, o
 
 	cmd := exec.Command(ytDlpPath, args...)
 	setProcAttrs(cmd)
+	platform.ForceUTF8Env(cmd)
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -83,7 +87,7 @@ func (d *Downloader) Run(ctx context.Context, ytDlpPath string, args []string, o
 	defer d.finish()
 
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("starting yt-dlp: %w", err)
+		return fmt.Errorf("starting %s: %w", filepath.Base(ytDlpPath), err)
 	}
 
 	var wg sync.WaitGroup
@@ -115,7 +119,7 @@ func (d *Downloader) Run(ctx context.Context, ytDlpPath string, args []string, o
 		return ErrCancelled
 	}
 	if waitErr != nil {
-		return fmt.Errorf("yt-dlp exited with error: %w", waitErr)
+		return fmt.Errorf("%s exited with error: %w", filepath.Base(ytDlpPath), waitErr)
 	}
 
 	return nil

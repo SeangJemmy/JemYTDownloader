@@ -29,7 +29,7 @@ html, body {
 #app {
   max-width: 560px;
   margin: 0 auto;
-  padding: 20px 24px 32px;
+  padding: 28px 24px 40px;
   min-height: 100vh;
   display: flex;
   flex-direction: column;
@@ -38,7 +38,7 @@ html, body {
 .app-header h1 {
   font-size: 18px;
   font-weight: 600;
-  margin: 0 0 16px;
+  margin: 0 0 24px;
 }
 
 .panel {
@@ -50,7 +50,7 @@ html, body {
 }
 
 .field {
-  margin-bottom: 16px;
+  margin-bottom: 20px;
 }
 
 label {
@@ -131,6 +131,10 @@ button {
   cursor: not-allowed;
 }
 
+.download-btn {
+  margin-top: 4px;
+}
+
 .secondary-button {
   padding: 8px 14px;
   font-size: 13px;
@@ -160,7 +164,7 @@ button {
   align-items: center;
   gap: 8px;
   color: var(--text-muted);
-  margin: 12px 0;
+  margin: 20px 0;
 }
 
 .spinner {
@@ -180,8 +184,8 @@ button {
   background: var(--error-bg);
   color: var(--error-text);
   border-radius: var(--radius);
-  padding: 12px 14px;
-  margin-bottom: 16px;
+  padding: 14px 16px;
+  margin: 20px 0;
 }
 
 .error-panel p {
@@ -204,13 +208,35 @@ button {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 16px;
+  padding: 20px;
+  margin-top: 20px;
+}
+
+/* Thumbnail/title stay at full opacity while downloading — only the
+   controls below them (fields, download button) dim to show they're
+   inert, not the media info the user is actively watching progress on. */
+.result-card.downloading .field:not(.playlist-context),
+.result-card.downloading .playlist-context,
+.result-card.downloading .primary-button {
+  opacity: 0.55;
+}
+
+select:disabled {
+  color: var(--text-muted);
+  border-color: var(--border);
+  cursor: not-allowed;
+  background: var(--bg);
+}
+
+.radio:has(input:disabled) {
+  color: var(--text-muted);
+  cursor: not-allowed;
 }
 
 .media-info {
   display: flex;
   gap: 12px;
-  margin-bottom: 16px;
+  margin-bottom: 20px;
 }
 
 .thumbnail {
@@ -284,7 +310,8 @@ button {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 16px;
+  padding: 20px;
+  margin-top: 20px;
 }
 
 .progress-bar-track {
@@ -318,7 +345,8 @@ button {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 16px;
+  padding: 20px;
+  margin-top: 20px;
   text-align: center;
 }
 
@@ -346,9 +374,44 @@ button {
   overflow-y: auto;
 }
 
+.convert-prompt {
+  text-align: left;
+  background: var(--bg);
+  border-radius: 6px;
+  padding: 10px 12px;
+  margin: 0 0 12px;
+}
+
+.convert-prompt-message,
+#convert-prompt-message {
+  font-size: 13px;
+  margin: 0 0 8px;
+}
+
+.convert-prompt-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.convert-progress {
+  text-align: left;
+  margin: 0 0 12px;
+}
+
+.convert-progress .progress-bar-track {
+  margin-bottom: 6px;
+}
+
+.convert-progress .progress-text {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin: 0;
+}
+
 .app-footer {
   text-align: center;
-  padding-top: 16px;
+  padding-top: 28px;
 }
 
 .modal {
@@ -378,6 +441,18 @@ button {
   font-size: 13px;
   color: var(--text-muted);
   margin: 8px 0;
+}
+
+.settings-divider {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 16px 0;
+}
+
+.settings-section-label {
+  font-size: 13px;
+  font-weight: 600;
+  margin: 0 0 8px;
 }
 
 .startup-error-title {

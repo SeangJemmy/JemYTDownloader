@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"JemDownloader/internal/analyzer"
 	"JemDownloader/internal/binaries"
@@ -36,6 +38,12 @@ type App struct {
 	settings   config.Settings
 
 	downloader *downloader.Downloader
+
+	// retryCancelCh, when non-nil, lets CancelDownload interrupt a
+	// download that's paused between retry attempts (i.e. not "active" on
+	// the Downloader itself, which only tracks a single running process).
+	retryCancelMu sync.Mutex
+	retryCancelCh chan struct{}
 
 	analyzeMu     sync.Mutex
 	analyzeCancel context.CancelFunc
@@ -218,8 +226,10 @@ func (a *App) StartDownload(req downloader.DownloadRequest) error {
 		return fmt.Errorf("JemDownloader is missing a required component: %w", err)
 	}
 
+	ffmpegPath, _ := binaries.FFmpegPath()
+	ffprobePath, _ := binaries.FFprobePath()
 	ffmpegLocation := ""
-	if ffmpegPath, err := binaries.FFmpegPath(); err == nil {
+	if ffmpegPath != "" {
 		ffmpegLocation = filepath.Dir(ffmpegPath)
 	}
 
@@ -243,8 +253,18 @@ func (a *App) StartDownload(req downloader.DownloadRequest) error {
 
 	a.logger.Printf("download: starting scope=%s type=%s quality=%d url=%s", req.Scope, req.MediaType, req.Quality, req.URL)
 
-	go a.runDownload(req, ytdlp, args)
+	go a.runDownload(req, ytdlp, ffprobePath, args)
 	return nil
+}
+
+// ConvertibleFile is a downloaded video whose codec isn't H.264 (only
+// possible above ~1080p, where YouTube offers VP9/AV1 only), offered to the
+// user as an optional conversion rather than done automatically — encoding
+// is slow and CPU-heavy, so it shouldn't happen without asking.
+type ConvertibleFile struct {
+	Path     string `json:"path"`
+	Filename string `json:"filename"`
+	Codec    string `json:"codec"`
 }
 
 // CompletedPayload is the "download:completed" event body. Skipped is
@@ -258,28 +278,98 @@ type CompletedPayload struct {
 	Skipped         []downloader.SkippedItem `json:"skipped,omitempty"`
 	DownloadedAny   bool                     `json:"downloadedAny"`
 	Summary         string                   `json:"summary,omitempty"`
+	NeedsConversion []ConvertibleFile        `json:"needsConversion,omitempty"`
 }
 
-func (a *App) runDownload(req downloader.DownloadRequest, ytdlp string, args []string) {
-	recent := newRingBuffer(20)
+// maxDownloadRetries is how many extra attempts a whole-download failure
+// gets when it looks like YouTube's known transient "signed URL expired /
+// throttled" 403 (observed repeatedly in practice: the same request often
+// succeeds on retry, though how long the throttling lasts varies — hence
+// the exponential backoff below rather than a single fixed-delay retry).
+// yt-dlp doesn't retry this itself since 403 isn't normally considered a
+// retryable HTTP status.
+const maxDownloadRetries = 4
+
+// retryBackoffFor returns how long to wait before retry attempt N+1
+// (1-indexed: the wait before the 2nd attempt is retryBackoffFor(1)).
+// Exponential, capped at 30s: 5s, 10s, 20s, 30s.
+func retryBackoffFor(attempt int) time.Duration {
+	const maxBackoff = 30 * time.Second
+	backoff := 5 * time.Second * time.Duration(1<<uint(attempt-1))
+	if backoff > maxBackoff {
+		backoff = maxBackoff
+	}
+	return backoff
+}
+
+// looksLikeTransientDownloadError reports whether recentOutput matches
+// YouTube's transient download-URL 403, as opposed to a genuine, permanent
+// failure (disk full, permission denied, video actually unavailable, ...)
+// that retrying identically would never fix.
+func looksLikeTransientDownloadError(recentOutput string) bool {
+	lower := strings.ToLower(recentOutput)
+	return strings.Contains(lower, "unable to download video data") && strings.Contains(lower, "403")
+}
+
+func (a *App) runDownload(req downloader.DownloadRequest, ytdlp, ffprobePath string, args []string) {
+	startedAt := time.Now().Add(-time.Second) // small grace period for filesystem mtime resolution
+
+	retryCancelCh := make(chan struct{})
+	a.retryCancelMu.Lock()
+	a.retryCancelCh = retryCancelCh
+	a.retryCancelMu.Unlock()
+	defer func() {
+		a.retryCancelMu.Lock()
+		a.retryCancelCh = nil
+		a.retryCancelMu.Unlock()
+	}()
+
+	var recent *ringBuffer
 	var skipped []downloader.SkippedItem
+	var err error
 	sawFinishedItem := false
 
-	err := a.downloader.Run(a.ctx, ytdlp, args, func(line string) {
-		if progress, ok := downloader.ParseProgressLine(line); ok {
-			if progress.Status == "finished" {
-				sawFinishedItem = true
+	for attempt := 1; ; attempt++ {
+		recent = newRingBuffer(20)
+		skipped = nil
+		sawFinishedItem = false
+
+		err = a.downloader.Run(a.ctx, ytdlp, args, func(line string) {
+			if progress, ok := downloader.ParseProgressLine(line); ok {
+				if progress.Status == "finished" {
+					sawFinishedItem = true
+				}
+				wailsRuntime.EventsEmit(a.ctx, "download:progress", progress)
+				return
 			}
-			wailsRuntime.EventsEmit(a.ctx, "download:progress", progress)
-			return
+			if item, ok := downloader.ParseSkippedItemLine(line); ok {
+				skipped = append(skipped, item)
+				a.logger.Printf("download: skipped item %s: %s", item.ID, item.Reason)
+			}
+			recent.add(line)
+			a.logger.Println(line)
+		})
+
+		if err == nil || errors.Is(err, downloader.ErrCancelled) {
+			break
 		}
-		if item, ok := downloader.ParseSkippedItemLine(line); ok {
-			skipped = append(skipped, item)
-			a.logger.Printf("download: skipped item %s: %s", item.ID, item.Reason)
+		if attempt > maxDownloadRetries || !looksLikeTransientDownloadError(recent.String()) {
+			break
 		}
-		recent.add(line)
-		a.logger.Println(line)
-	})
+
+		backoff := retryBackoffFor(attempt)
+		a.logger.Printf("download: transient error, retrying in %s (attempt %d/%d) url=%s", backoff, attempt+1, maxDownloadRetries+1, req.URL)
+		wailsRuntime.EventsEmit(a.ctx, "download:progress", downloader.DownloadProgress{Status: "retrying"})
+
+		select {
+		case <-time.After(backoff):
+		case <-retryCancelCh:
+			err = downloader.ErrCancelled
+		}
+		if errors.Is(err, downloader.ErrCancelled) {
+			break
+		}
+	}
 
 	// A playlist that hits one or more unavailable/removed/private videos
 	// exits with a non-zero status even though yt-dlp kept going
@@ -288,37 +378,227 @@ func (a *App) runDownload(req downloader.DownloadRequest, ytdlp string, args []s
 	// this playlist turned out to be unavailable — only a genuinely
 	// unexpected error (network down, disk full, permission denied, ...)
 	// falls through to the error path below.
-	if err != nil && req.Scope == downloader.ScopePlaylist && len(skipped) > 0 {
+	completedWithSkips := err != nil && req.Scope == downloader.ScopePlaylist && len(skipped) > 0
+	if err != nil && !completedWithSkips {
+		switch {
+		case errors.Is(err, downloader.ErrCancelled):
+			a.logger.Printf("download: cancelled url=%s", req.URL)
+			wailsRuntime.EventsEmit(a.ctx, "download:cancelled", nil)
+		default:
+			a.logger.Printf("download: failed url=%s err=%v detail=%s", req.URL, err, recent.String())
+			fe := friendlyDownloadError(err, recent.String())
+			wailsRuntime.EventsEmit(a.ctx, "download:error", fe)
+		}
+		return
+	}
+
+	// Video downloads that ended up in a non-H.264 codec (only possible
+	// above ~1080p, where YouTube offers VP9/AV1 only) don't play on
+	// devices that can't decode VP9/AV1 — e.g. car head units. Converting
+	// is slow and CPU-heavy, so it's never done automatically: just detect
+	// it here and let the user opt in via ConvertForCompatibility.
+	var needsConversion []ConvertibleFile
+	if req.MediaType != downloader.MediaAudio && ffprobePath != "" {
+		downloadedFiles, discoverErr := downloader.DiscoverRecentVideoFiles(req.OutputDirectory, startedAt)
+		if discoverErr != nil {
+			a.logger.Printf("compat: couldn't scan %q for downloaded files: %v", req.OutputDirectory, discoverErr)
+		}
+		needsConversion = a.probeNeedsConversion(downloadedFiles, ffprobePath)
+	}
+
+	if completedWithSkips {
 		a.logger.Printf("download: complete-with-skips url=%s skipped=%d downloadedAny=%v", req.URL, len(skipped), sawFinishedItem)
 		wailsRuntime.EventsEmit(a.ctx, "download:completed", CompletedPayload{
 			OutputDirectory: req.OutputDirectory,
 			Skipped:         skipped,
 			DownloadedAny:   sawFinishedItem,
 			Summary:         downloader.SummarizeSkipped(skipped),
+			NeedsConversion: needsConversion,
 		})
 		return
 	}
 
-	switch {
-	case err == nil:
-		a.logger.Printf("download: complete url=%s", req.URL)
-		wailsRuntime.EventsEmit(a.ctx, "download:completed", CompletedPayload{
-			OutputDirectory: req.OutputDirectory,
-			DownloadedAny:   true,
-		})
-	case errors.Is(err, downloader.ErrCancelled):
-		a.logger.Printf("download: cancelled url=%s", req.URL)
-		wailsRuntime.EventsEmit(a.ctx, "download:cancelled", nil)
-	default:
-		a.logger.Printf("download: failed url=%s err=%v detail=%s", req.URL, err, recent.String())
-		fe := friendlyDownloadError(err, recent.String())
-		wailsRuntime.EventsEmit(a.ctx, "download:error", fe)
+	a.logger.Printf("download: complete url=%s", req.URL)
+	wailsRuntime.EventsEmit(a.ctx, "download:completed", CompletedPayload{
+		OutputDirectory: req.OutputDirectory,
+		DownloadedAny:   true,
+		NeedsConversion: needsConversion,
+	})
+}
+
+// probeNeedsConversion checks each file's video codec and returns the ones
+// that aren't H.264, without converting anything.
+func (a *App) probeNeedsConversion(files []string, ffprobePath string) []ConvertibleFile {
+	var result []ConvertibleFile
+
+	for _, file := range files {
+		codec, err := downloader.ProbeVideoCodec(a.ctx, ffprobePath, file)
+		if err != nil {
+			a.logger.Printf("compat: couldn't probe codec for %q: %v", file, err)
+			continue
+		}
+		if downloader.IsH264(codec) {
+			continue
+		}
+		result = append(result, ConvertibleFile{Path: file, Filename: filepath.Base(file), Codec: codec})
 	}
+
+	return result
+}
+
+// ConversionCompletedPayload is the "conversion:completed" event body.
+type ConversionCompletedPayload struct {
+	Converted []string `json:"converted"`
+	Failed    []string `json:"failed"`
+}
+
+// ConvertForCompatibility re-encodes the given video files (paths as
+// reported in CompletedPayload.NeedsConversion) to H.264/AAC in place, so
+// they play on devices that don't support VP9/AV1 (car head units, some
+// TVs/USB media players, etc). Runs in the background: progress via
+// "download:progress" (Status: "transcoding"), completion via
+// "conversion:completed". Cancellable the same way as a download, since it
+// shares the same single-flight process manager.
+func (a *App) ConvertForCompatibility(paths []string) error {
+	if a.downloader.IsActive() {
+		return errors.New("a download or conversion is already in progress")
+	}
+
+	ffmpegPath, err := binaries.FFmpegPath()
+	if err != nil {
+		return fmt.Errorf("JemDownloader is missing a required component: %w", err)
+	}
+
+	go a.runConversion(paths, ffmpegPath)
+	return nil
+}
+
+func (a *App) runConversion(files []string, ffmpegPath string) {
+	var converted, failed []string
+
+	for _, file := range files {
+		a.logger.Printf("compat: converting %q for universal playback", file)
+		wailsRuntime.EventsEmit(a.ctx, "download:progress", downloader.DownloadProgress{
+			Status:   "transcoding",
+			Filename: filepath.Base(file),
+		})
+
+		ffprobePath, _ := binaries.FFprobePath()
+		var duration float64
+		if ffprobePath != "" {
+			var err error
+			duration, err = downloader.ProbeDuration(a.ctx, ffprobePath, file)
+			if err != nil {
+				a.logger.Printf("compat: couldn't probe duration for %q: %v", file, err)
+			}
+		}
+
+		tmpPath := file + ".converting.mp4"
+		ffmpegOutput := newRingBuffer(20)
+		acc := downloader.NewTranscodeAccumulator()
+		runErr := a.downloader.Run(a.ctx, ffmpegPath, downloader.BuildTranscodeArgs(file, tmpPath), func(line string) {
+			if progress, ok := acc.ParseTranscodeProgressLine(line, duration); ok {
+				progress.Filename = filepath.Base(file)
+				wailsRuntime.EventsEmit(a.ctx, "download:progress", progress)
+				return
+			}
+			// Not a progress line: could be an ffmpeg error/warning printed
+			// before a crash — keep it so a failure below isn't a dead end.
+			ffmpegOutput.add(line)
+			a.logger.Println(line)
+		})
+
+		if errors.Is(runErr, downloader.ErrCancelled) {
+			_ = os.Remove(tmpPath)
+			a.logger.Printf("compat: conversion cancelled")
+			wailsRuntime.EventsEmit(a.ctx, "download:cancelled", nil)
+			return
+		}
+		if runErr != nil {
+			a.logger.Printf("compat: conversion failed for %q: %v (recent ffmpeg output: %s)", file, runErr, ffmpegOutput.String())
+			_ = os.Remove(tmpPath)
+			failed = append(failed, filepath.Base(file))
+			continue
+		}
+
+		if err := os.Remove(file); err != nil {
+			a.logger.Printf("compat: couldn't remove original %q after conversion: %v", file, err)
+		}
+		if err := os.Rename(tmpPath, file); err != nil {
+			a.logger.Printf("compat: couldn't finalize converted file for %q: %v", file, err)
+			failed = append(failed, filepath.Base(file))
+			continue
+		}
+		converted = append(converted, filepath.Base(file))
+	}
+
+	a.logger.Printf("compat: conversion complete converted=%d failed=%d", len(converted), len(failed))
+	wailsRuntime.EventsEmit(a.ctx, "conversion:completed", ConversionCompletedPayload{
+		Converted: converted,
+		Failed:    failed,
+	})
+}
+
+// ChooseVideoFile opens a native file picker for selecting an already
+// downloaded video to check/convert for universal playback — the only way
+// back into the compatibility conversion flow once its one-time prompt on
+// the completed screen has been dismissed, short of downloading again.
+func (a *App) ChooseVideoFile() (string, error) {
+	a.settingsMu.Lock()
+	defaultDir := a.settings.OutputDirectory
+	a.settingsMu.Unlock()
+
+	path, err := wailsRuntime.OpenFileDialog(a.ctx, wailsRuntime.OpenDialogOptions{
+		Title:            "Choose a video file",
+		DefaultDirectory: defaultDir,
+		Filters: []wailsRuntime.FileFilter{
+			{DisplayName: "Video files (*.mp4, *.mkv, *.webm, *.mov)", Pattern: "*.mp4;*.mkv;*.webm;*.mov"},
+		},
+	})
+	if err != nil {
+		return "", fmt.Errorf("opening file picker: %w", err)
+	}
+	return path, nil
+}
+
+// ProbeFileCompatibility reports whether path's video codec is already
+// H.264. Returns nil (no error) if it is — nothing to convert.
+func (a *App) ProbeFileCompatibility(path string) (*ConvertibleFile, error) {
+	ffprobePath, err := binaries.FFprobePath()
+	if err != nil {
+		return nil, fmt.Errorf("JemDownloader is missing a required component: %w", err)
+	}
+
+	codec, err := downloader.ProbeVideoCodec(a.ctx, ffprobePath, path)
+	if err != nil {
+		return nil, fmt.Errorf("couldn't read this file's video info: %w", err)
+	}
+	if downloader.IsH264(codec) {
+		return nil, nil
+	}
+
+	return &ConvertibleFile{Path: path, Filename: filepath.Base(path), Codec: codec}, nil
 }
 
 // CancelDownload stops the currently running download, if any.
 func (a *App) CancelDownload() error {
-	return a.downloader.Cancel()
+	if a.downloader.IsActive() {
+		return a.downloader.Cancel()
+	}
+
+	a.retryCancelMu.Lock()
+	ch := a.retryCancelCh
+	a.retryCancelMu.Unlock()
+	if ch == nil {
+		return downloader.ErrNotRunning
+	}
+
+	select {
+	case <-ch: // already closed
+	default:
+		close(ch)
+	}
+	return nil
 }
 
 // ChooseOutputDirectory opens a native folder picker and, if the user picks
@@ -435,6 +715,8 @@ func friendlyDownloadError(err error, recentOutput string) FriendlyError {
 		return FriendlyError{Message: "There isn't enough free storage in the selected folder.", Detail: recentOutput}
 	case strings.Contains(lower, "permission denied") || strings.Contains(lower, "errno 13"):
 		return FriendlyError{Message: "JemDownloader can't write to this folder. Choose another folder.", Detail: recentOutput}
+	case looksLikeTransientDownloadError(recentOutput):
+		return FriendlyError{Message: "YouTube is temporarily limiting downloads from your connection. Wait a few minutes and try again.", Detail: recentOutput}
 	case strings.Contains(lower, "unable to download webpage") || strings.Contains(lower, "urlopen error") || strings.Contains(lower, "network"):
 		return FriendlyError{Message: "Connection failed. Check your internet connection and try again.", Detail: recentOutput}
 	case strings.Contains(lower, "sign in") || strings.Contains(lower, "private video"):

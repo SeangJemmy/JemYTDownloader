@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+
+	"JemDownloader/internal/platform"
 )
 
 type UpdateInfo struct {
@@ -21,7 +23,11 @@ type UpdateInfo struct {
 
 // CurrentVersion reports the installed yt-dlp version string.
 func CurrentVersion(ytDlpPath string) (string, error) {
-	out, err := exec.Command(ytDlpPath, "--version").Output()
+	cmd := exec.Command(ytDlpPath, "--version")
+	platform.HideConsoleWindow(cmd)
+	platform.ForceUTF8Env(cmd)
+
+	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("reading yt-dlp version: %w", err)
 	}
@@ -52,6 +58,8 @@ func Update(ytDlpPath string) (*UpdateInfo, error) {
 
 	var stdout, stderr bytes.Buffer
 	cmd := exec.Command(ytDlpPath, "--update-to", "stable")
+	platform.HideConsoleWindow(cmd)
+	platform.ForceUTF8Env(cmd)
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 

@@ -14,7 +14,7 @@ export const State = Object.freeze({
 
 export const strings = {
   appTitle: "JemDownloader",
-  urlLabel: "Paste video or playlist link",
+  urlLabel: "Paste video or playlist link from YouTube",
   urlPlaceholder: "https://...",
   analyzing: "Analyzing…",
   qualityLabel: "Quality",
@@ -46,6 +46,12 @@ export const strings = {
 };
 
 export function progressLabel(progress) {
+  if (progress.status === "transcoding") {
+    return "Converting for wider compatibility…";
+  }
+  if (progress.status === "retrying") {
+    return "Connection hiccup, retrying…";
+  }
   if (progress.totalItems > 0) {
     return `Video ${progress.currentIndex} of ${progress.totalItems}`;
   }

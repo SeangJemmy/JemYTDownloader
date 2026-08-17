@@ -57,6 +57,14 @@ const elements = {
   openFolderBtn: el("open-folder-btn"),
   newDownloadBtn: el("new-download-btn"),
 
+  convertPrompt: el("convert-prompt"),
+  convertPromptMessage: el("convert-prompt-message"),
+  convertBtn: el("convert-btn"),
+  skipConvertBtn: el("skip-convert-btn"),
+  convertProgress: el("convert-progress"),
+  convertProgressFill: el("convert-progress-fill"),
+  convertProgressText: el("convert-progress-text"),
+
   cancelledPanel: el("cancelled-panel"),
   retryBtn: el("retry-btn"),
 
@@ -66,6 +74,12 @@ const elements = {
   currentVersion: el("current-version"),
   checkUpdateBtn: el("check-update-btn"),
   updateStatus: el("update-status"),
+
+  convertFileBtn: el("convert-file-btn"),
+  convertFileStatus: el("convert-file-status"),
+  convertFileProgress: el("convert-file-progress"),
+  convertFileProgressFill: el("convert-file-progress-fill"),
+  convertFileProgressText: el("convert-file-progress-text"),
 };
 
 let state = State.IDLE;
@@ -74,6 +88,13 @@ let lastResult = null;
 let lastRequestedURL = "";
 let analyzeToken = 0;
 let lastCompletedDir = "";
+let searchLocked = false; // true while a download is in progress
+let pendingConversion = []; // file paths offered for compatibility conversion
+// null when idle; otherwise which progress UI a running conversion's
+// "download:progress" (Status: "transcoding") events should update —
+// "completed" is the post-download prompt, "settings" is the standalone
+// "Convert a video file…" picker.
+let conversionTarget = null;
 
 function show(elm) {
   elm.classList.remove("hidden");
@@ -82,22 +103,55 @@ function hide(elm) {
   elm.classList.add("hidden");
 }
 
+// Keeps the thumbnail/title visible while downloading instead of hiding
+// the whole card — only the interactive controls (quality, type, folder,
+// download button) become non-clickable, so the user can still see what's
+// downloading.
+function setResultControlsDisabled(disabled) {
+  elements.resultCard.classList.toggle("downloading", disabled);
+  for (const radio of elements.scopeRadios) radio.disabled = disabled;
+  elements.qualitySelect.disabled = disabled;
+  elements.typeSelect.disabled = disabled;
+  elements.changeFolderBtn.disabled = disabled;
+  elements.downloadBtn.disabled = disabled;
+}
+
+// Recomputes the Find button's disabled state from both the URL field's
+// validity and whether a download is currently locking the search UI.
+function updateFindBtnDisabled() {
+  elements.findBtn.disabled = searchLocked || !looksLikeHttpUrl(elements.urlInput.value.trim());
+}
+
 function setState(next) {
   state = next;
 
   hide(elements.analyzingIndicator);
   hide(elements.errorPanel);
-  hide(elements.resultCard);
   hide(elements.progressPanel);
   hide(elements.completedPanel);
   hide(elements.cancelledPanel);
 
+  // The result card (thumbnail/title/controls) stays visible through
+  // READY, DOWNLOADING, and COMPLETED; only its controls get disabled once
+  // a download starts, so the user always sees what they downloaded.
+  if (state === State.READY || state === State.DOWNLOADING || state === State.COMPLETED) {
+    show(elements.resultCard);
+    setResultControlsDisabled(state !== State.READY);
+  } else {
+    hide(elements.resultCard);
+    setResultControlsDisabled(false);
+  }
+
+  // Once a download has actually started, pasting a new link and hitting
+  // Find would pull the rug out from under it — lock the search UI until
+  // it's done.
+  searchLocked = state === State.DOWNLOADING;
+  elements.urlInput.disabled = searchLocked;
+  updateFindBtnDisabled();
+
   switch (state) {
     case State.ANALYZING:
       show(elements.analyzingIndicator);
-      break;
-    case State.READY:
-      show(elements.resultCard);
       break;
     case State.DOWNLOADING:
       show(elements.progressPanel);
@@ -111,6 +165,7 @@ function setState(next) {
     case State.ERROR:
       show(elements.errorPanel);
       break;
+    case State.READY:
     case State.IDLE:
     default:
       break;
@@ -146,7 +201,7 @@ function wireEvents() {
   // or Enter) — pasting a link alone no longer auto-triggers a lookup.
   elements.urlInput.addEventListener("input", () => {
     const value = elements.urlInput.value.trim();
-    elements.findBtn.disabled = !looksLikeHttpUrl(value);
+    updateFindBtnDisabled();
     if (!looksLikeHttpUrl(value) && state !== State.IDLE) {
       setState(State.IDLE);
     }
@@ -191,7 +246,6 @@ function wireEvents() {
 
   elements.newDownloadBtn.addEventListener("click", () => {
     elements.urlInput.value = "";
-    elements.findBtn.disabled = true;
     lastResult = null;
     setState(State.IDLE);
     elements.urlInput.focus();
@@ -203,6 +257,69 @@ function wireEvents() {
       setState(State.READY);
     } else {
       setState(State.IDLE);
+    }
+  });
+
+  elements.convertBtn.addEventListener("click", async () => {
+    if (pendingConversion.length === 0) return;
+    hide(elements.convertPrompt);
+    show(elements.convertProgress);
+    elements.convertProgressFill.style.width = "0%";
+    elements.convertProgressText.textContent = "Converting for wider compatibility…";
+    conversionTarget = "completed";
+    try {
+      await api.convertForCompatibility(pendingConversion.map((f) => f.path));
+    } catch (err) {
+      conversionTarget = null;
+      hide(elements.convertProgress);
+      elements.completedSkipped.textContent = `Couldn't start conversion: ${err}`;
+      show(elements.completedSkipped);
+    }
+  });
+
+  elements.skipConvertBtn.addEventListener("click", () => {
+    hide(elements.convertPrompt);
+    pendingConversion = [];
+  });
+
+  elements.convertFileBtn.addEventListener("click", async () => {
+    elements.convertFileStatus.textContent = "";
+    hide(elements.convertFileProgress);
+
+    let path;
+    try {
+      path = await api.chooseVideoFile();
+    } catch (err) {
+      elements.convertFileStatus.textContent = String(err);
+      return;
+    }
+    if (!path) return; // user cancelled the picker
+
+    elements.convertFileStatus.textContent = "Checking this file…";
+    let info;
+    try {
+      info = await api.probeFileCompatibility(path);
+    } catch (err) {
+      elements.convertFileStatus.textContent = String(err);
+      return;
+    }
+
+    if (!info) {
+      elements.convertFileStatus.textContent = "This file is already compatible — no conversion needed.";
+      return;
+    }
+
+    elements.convertFileStatus.textContent = "";
+    show(elements.convertFileProgress);
+    elements.convertFileProgressFill.style.width = "0%";
+    elements.convertFileProgressText.textContent = "Converting for wider compatibility…";
+    conversionTarget = "settings";
+    try {
+      await api.convertForCompatibility([info.path]);
+    } catch (err) {
+      conversionTarget = null;
+      hide(elements.convertFileProgress);
+      elements.convertFileStatus.textContent = `Couldn't start conversion: ${err}`;
     }
   });
 
@@ -239,6 +356,21 @@ function wireEvents() {
 
 function wireDownloadEvents() {
   api.onDownloadProgress((progress) => {
+    // A user-initiated conversion (from the completed-panel prompt, or the
+    // standalone Settings picker) reuses this same event (Status:
+    // "transcoding") but must update its own progress bar, not pull the UI
+    // back into the main downloading view.
+    if (conversionTarget === "completed") {
+      elements.convertProgressFill.style.width = `${Math.max(0, Math.min(100, progress.percent || 0))}%`;
+      elements.convertProgressText.textContent = progressLabel(progress);
+      return;
+    }
+    if (conversionTarget === "settings") {
+      elements.convertFileProgressFill.style.width = `${Math.max(0, Math.min(100, progress.percent || 0))}%`;
+      elements.convertFileProgressText.textContent = progressLabel(progress);
+      return;
+    }
+
     if (state !== State.DOWNLOADING) setState(State.DOWNLOADING);
 
     elements.progressBarFill.style.width = `${Math.max(0, Math.min(100, progress.percent || 0))}%`;
@@ -274,6 +406,20 @@ function wireDownloadEvents() {
       hide(elements.completedSkipped);
     }
 
+    conversionTarget = null;
+    hide(elements.convertProgress);
+    pendingConversion = payload?.needsConversion || [];
+    if (downloadedAny && pendingConversion.length > 0) {
+      const label =
+        pendingConversion.length === 1
+          ? "This video might not play on some devices (car systems, TVs, etc.)."
+          : `${pendingConversion.length} of these videos might not play on some devices (car systems, TVs, etc.).`;
+      elements.convertPromptMessage.textContent = `${label} Convert for wider compatibility?`;
+      show(elements.convertPrompt);
+    } else {
+      hide(elements.convertPrompt);
+    }
+
     // With nothing downloaded there's no folder worth opening yet.
     elements.openFolderBtn.classList.toggle("hidden", !downloadedAny);
 
@@ -281,11 +427,52 @@ function wireDownloadEvents() {
   });
 
   api.onDownloadCancelled(() => {
+    if (conversionTarget === "settings") {
+      conversionTarget = null;
+      hide(elements.convertFileProgress);
+      elements.convertFileStatus.textContent = "Cancelled.";
+      return;
+    }
+    conversionTarget = null;
     setState(State.CANCELLED);
   });
 
   api.onDownloadError((friendlyError) => {
+    if (conversionTarget === "settings") {
+      conversionTarget = null;
+      hide(elements.convertFileProgress);
+      elements.convertFileStatus.textContent = friendlyError?.message || "Something went wrong.";
+      return;
+    }
+    conversionTarget = null;
     showError(friendlyError);
+  });
+
+  api.onConversionCompleted((payload) => {
+    const target = conversionTarget;
+    conversionTarget = null;
+
+    const converted = payload?.converted || [];
+    const failed = payload?.failed || [];
+    const notes = [];
+    if (converted.length > 0) {
+      notes.push(converted.length === 1 ? "Converted 1 video for wider compatibility." : `Converted ${converted.length} videos for wider compatibility.`);
+    }
+    if (failed.length > 0) {
+      notes.push(`Couldn't convert: ${failed.join(", ")}`);
+    }
+
+    if (target === "settings") {
+      hide(elements.convertFileProgress);
+      elements.convertFileStatus.textContent = notes.join(" ") || "Done.";
+      return;
+    }
+
+    hide(elements.convertProgress);
+    if (notes.length > 0) {
+      elements.completedSkipped.textContent = notes.join("\n");
+      show(elements.completedSkipped);
+    }
   });
 }
 
@@ -305,7 +492,7 @@ async function triggerAnalyze() {
     return; // superseded by a newer analysis
   }
 
-  elements.findBtn.disabled = !looksLikeHttpUrl(elements.urlInput.value.trim());
+  updateFindBtnDisabled();
 
   if (response.error) {
     if (!response.error.message) return; // silently-superseded backend analysis

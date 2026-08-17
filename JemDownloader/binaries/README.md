@@ -46,14 +46,17 @@ https://github.com/yt-dlp/yt-dlp/releases/latest
 
 ### FFmpeg / ffprobe
 
-Windows: a static build, e.g. from `https://www.gyan.dev/ffmpeg/builds/`
-(the "release essentials" zip has `bin/ffmpeg.exe` + `bin/ffprobe.exe`), or
-a GitHub-hosted static build from
-`https://github.com/BtbN/FFmpeg-Builds/releases` (look for a
-`*-win64-lgpl*.zip` or `*-win64-gpl*.zip` asset — LGPL avoids GPL licensing
-obligations if that matters for your release; both ship statically-linked
-`ffmpeg.exe`/`ffprobe.exe` under `bin/`). The GitHub-hosted build tends to
-download much faster than gyan.dev in some environments.
+Windows: a **GPL** static build — use
+`https://github.com/BtbN/FFmpeg-Builds/releases` and grab a
+`*-win64-gpl*.zip` asset (ships statically-linked `ffmpeg.exe`/`ffprobe.exe`
+under `bin/`). **Do not use the `*-win64-lgpl*.zip` variant**: it's built
+with `--disable-libx264 --disable-libx265`, so `-c:v libx264` (used for the
+app's H.264 compatibility conversion) calls an encoder that doesn't exist
+in that build — it'll fail/crash on every conversion. Verify with
+`strings ffmpeg.exe | grep -o -- '--enable-libx264'` before bundling.
+`https://www.gyan.dev/ffmpeg/builds/` (the "release essentials" build) is
+also GPL and works, but downloads much slower than GitHub in some
+environments.
 
 macOS Intel (amd64): a static build from `https://evermeet.cx/ffmpeg/` —
 use the direct `evermeet.cx`-hosted zip URLs from
