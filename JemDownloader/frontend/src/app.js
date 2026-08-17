@@ -1,0 +1,393 @@
+import { api, looksLikeHttpUrl, debounce } from "./api.js";
+import {
+  State,
+  strings,
+  progressLabel,
+  formatBytes,
+  formatSpeed,
+  formatEta,
+  formatDuration,
+} from "./state.js";
+
+const el = (id) => document.getElementById(id);
+
+const elements = {
+  startupError: el("startup-error"),
+  startupErrorTitle: el("startup-error-title"),
+  startupDetailsToggle: el("startup-details-toggle"),
+  startupDetails: el("startup-details"),
+
+  mainPanel: el("main-panel"),
+  urlInput: el("url-input"),
+
+  analyzingIndicator: el("analyzing-indicator"),
+
+  errorPanel: el("error-panel"),
+  errorMessage: el("error-message"),
+  errorDetailsToggle: el("error-details-toggle"),
+  errorDetails: el("error-details"),
+
+  resultCard: el("result-card"),
+  thumbnail: el("thumbnail"),
+  mediaTitle: el("media-title"),
+  mediaMeta: el("media-meta"),
+
+  playlistContext: el("playlist-context"),
+  scopeRadios: document.getElementsByName("scope"),
+
+  qualityField: el("quality-field"),
+  qualitySelect: el("quality-select"),
+  typeSelect: el("type-select"),
+
+  outputDir: el("output-dir"),
+  changeFolderBtn: el("change-folder-btn"),
+
+  downloadBtn: el("download-btn"),
+
+  progressPanel: el("progress-panel"),
+  progressBarFill: el("progress-bar-fill"),
+  progressText: el("progress-text"),
+  progressDetail: el("progress-detail"),
+  cancelBtn: el("cancel-btn"),
+
+  completedPanel: el("completed-panel"),
+  openFolderBtn: el("open-folder-btn"),
+  newDownloadBtn: el("new-download-btn"),
+
+  cancelledPanel: el("cancelled-panel"),
+  retryBtn: el("retry-btn"),
+
+  settingsBtn: el("settings-btn"),
+  settingsModal: el("settings-modal"),
+  closeSettingsBtn: el("close-settings-btn"),
+  currentVersion: el("current-version"),
+  checkUpdateBtn: el("check-update-btn"),
+  updateStatus: el("update-status"),
+};
+
+let state = State.IDLE;
+let settings = null;
+let lastResult = null;
+let lastRequestedURL = "";
+let analyzeToken = 0;
+let lastCompletedDir = "";
+
+function show(elm) {
+  elm.classList.remove("hidden");
+}
+function hide(elm) {
+  elm.classList.add("hidden");
+}
+
+function setState(next) {
+  state = next;
+
+  hide(elements.analyzingIndicator);
+  hide(elements.errorPanel);
+  hide(elements.resultCard);
+  hide(elements.progressPanel);
+  hide(elements.completedPanel);
+  hide(elements.cancelledPanel);
+
+  switch (state) {
+    case State.ANALYZING:
+      show(elements.analyzingIndicator);
+      break;
+    case State.READY:
+      show(elements.resultCard);
+      break;
+    case State.DOWNLOADING:
+      show(elements.progressPanel);
+      break;
+    case State.COMPLETED:
+      show(elements.completedPanel);
+      break;
+    case State.CANCELLED:
+      show(elements.cancelledPanel);
+      break;
+    case State.ERROR:
+      show(elements.errorPanel);
+      break;
+    case State.IDLE:
+    default:
+      break;
+  }
+}
+
+async function init() {
+  const startupInfo = await api.getStartupInfo();
+
+  if (!startupInfo.ready) {
+    elements.startupErrorTitle.textContent = strings.missingComponentTitle;
+    elements.startupDetails.textContent = (startupInfo.missingBinaryHints || []).join("\n");
+    show(elements.startupError);
+    hide(elements.mainPanel);
+    return;
+  }
+
+  show(elements.mainPanel);
+  settings = await api.getSettings();
+  elements.outputDir.textContent = settings.outputDirectory || startupInfo.outputDirectory;
+
+  wireEvents();
+  wireDownloadEvents();
+  setState(State.IDLE);
+}
+
+function wireEvents() {
+  elements.startupDetailsToggle.addEventListener("click", () => {
+    elements.startupDetails.classList.toggle("hidden");
+  });
+
+  const debouncedAnalyze = debounce(() => triggerAnalyze(), 500);
+
+  elements.urlInput.addEventListener("input", () => {
+    const value = elements.urlInput.value.trim();
+    if (!looksLikeHttpUrl(value)) {
+      if (state !== State.IDLE) setState(State.IDLE);
+      return;
+    }
+    debouncedAnalyze();
+  });
+
+  elements.urlInput.addEventListener("keydown", (evt) => {
+    if (evt.key === "Enter") {
+      evt.preventDefault();
+      triggerAnalyze();
+    }
+  });
+
+  elements.errorDetailsToggle.addEventListener("click", () => {
+    elements.errorDetails.classList.toggle("hidden");
+    elements.errorDetailsToggle.textContent = elements.errorDetails.classList.contains("hidden")
+      ? strings.showDetails
+      : strings.hideDetails;
+  });
+
+  elements.typeSelect.addEventListener("change", () => {
+    updateQualityVisibility();
+    persistDefaults();
+  });
+  elements.qualitySelect.addEventListener("change", persistDefaults);
+
+  elements.changeFolderBtn.addEventListener("click", async () => {
+    const dir = await api.chooseOutputDirectory();
+    if (dir) {
+      settings.outputDirectory = dir;
+      elements.outputDir.textContent = dir;
+    }
+  });
+
+  elements.downloadBtn.addEventListener("click", startDownload);
+  elements.cancelBtn.addEventListener("click", () => api.cancelDownload());
+
+  elements.openFolderBtn.addEventListener("click", () => {
+    api.openOutputDirectory(lastCompletedDir || settings.outputDirectory);
+  });
+
+  elements.newDownloadBtn.addEventListener("click", () => {
+    elements.urlInput.value = "";
+    lastResult = null;
+    setState(State.IDLE);
+    elements.urlInput.focus();
+  });
+
+  elements.retryBtn.addEventListener("click", () => {
+    if (lastResult) {
+      renderResult(lastResult);
+      setState(State.READY);
+    } else {
+      setState(State.IDLE);
+    }
+  });
+
+  elements.settingsBtn.addEventListener("click", async () => {
+    show(elements.settingsModal);
+    elements.currentVersion.textContent = "";
+    elements.updateStatus.textContent = "";
+    try {
+      const info = await api.checkYtDlpUpdate();
+      elements.currentVersion.textContent = `Current version: ${info.currentVersion}`;
+    } catch (err) {
+      elements.currentVersion.textContent = String(err);
+    }
+  });
+
+  elements.closeSettingsBtn.addEventListener("click", () => hide(elements.settingsModal));
+
+  elements.checkUpdateBtn.addEventListener("click", async () => {
+    elements.checkUpdateBtn.disabled = true;
+    elements.updateStatus.textContent = "Checking…";
+    try {
+      const info = await api.updateYtDlp();
+      elements.currentVersion.textContent = `Current version: ${info.currentVersion}`;
+      elements.updateStatus.textContent = info.updated
+        ? `Updated from ${info.previousVersion} to ${info.currentVersion}.`
+        : strings.upToDate;
+    } catch (err) {
+      elements.updateStatus.textContent = String(err);
+    } finally {
+      elements.checkUpdateBtn.disabled = false;
+    }
+  });
+}
+
+function wireDownloadEvents() {
+  api.onDownloadProgress((progress) => {
+    if (state !== State.DOWNLOADING) setState(State.DOWNLOADING);
+
+    elements.progressBarFill.style.width = `${Math.max(0, Math.min(100, progress.percent || 0))}%`;
+    elements.progressText.textContent = progressLabel(progress);
+
+    const parts = [];
+    if (progress.downloaded && progress.total) {
+      parts.push(`${formatBytes(progress.downloaded)} / ${formatBytes(progress.total)}`);
+    }
+    const speed = formatSpeed(progress.speed);
+    if (speed) parts.push(speed);
+    const eta = formatEta(progress.eta);
+    if (eta) parts.push(eta);
+    elements.progressDetail.textContent = parts.join(" · ");
+  });
+
+  api.onDownloadCompleted((payload) => {
+    lastCompletedDir = payload?.outputDirectory || settings.outputDirectory;
+    setState(State.COMPLETED);
+  });
+
+  api.onDownloadCancelled(() => {
+    setState(State.CANCELLED);
+  });
+
+  api.onDownloadError((friendlyError) => {
+    showError(friendlyError);
+  });
+}
+
+async function triggerAnalyze() {
+  const url = elements.urlInput.value.trim();
+  if (!looksLikeHttpUrl(url)) return;
+
+  lastRequestedURL = url;
+  const token = ++analyzeToken;
+
+  setState(State.ANALYZING);
+
+  const response = await api.analyzeURL(url);
+
+  if (token !== analyzeToken || elements.urlInput.value.trim() !== lastRequestedURL) {
+    return; // superseded by a newer analysis
+  }
+
+  if (response.error) {
+    if (!response.error.message) return; // silently-superseded backend analysis
+    showError(response.error);
+    return;
+  }
+
+  lastResult = response.result;
+  renderResult(response.result);
+  setState(State.READY);
+}
+
+function showError(friendlyError) {
+  elements.errorMessage.textContent = friendlyError.message;
+  if (friendlyError.detail) {
+    show(elements.errorDetailsToggle);
+    elements.errorDetails.textContent = friendlyError.detail;
+  } else {
+    hide(elements.errorDetailsToggle);
+  }
+  hide(elements.errorDetails);
+  elements.errorDetailsToggle.textContent = strings.showDetails;
+  setState(State.ERROR);
+}
+
+function renderResult(result) {
+  elements.thumbnail.src = result.thumbnail || "";
+  elements.thumbnail.classList.toggle("hidden", !result.thumbnail);
+  elements.mediaTitle.textContent = result.title || "Untitled";
+
+  if (result.kind === "playlist") {
+    const count = result.playlistCount ? `${result.playlistCount} videos` : "Playlist";
+    elements.mediaMeta.textContent = [result.uploader, count].filter(Boolean).join(" · ");
+  } else {
+    const duration = formatDuration(result.durationSeconds);
+    elements.mediaMeta.textContent = [result.uploader, duration].filter(Boolean).join(" · ");
+  }
+
+  elements.playlistContext.classList.toggle("hidden", !result.hasPlaylistContext);
+  if (result.hasPlaylistContext) {
+    elements.scopeRadios[0].checked = true; // default: this video only
+  }
+
+  populateQualitySelect(result.qualities || []);
+  updateQualityVisibility();
+}
+
+function populateQualitySelect(qualities) {
+  elements.qualitySelect.innerHTML = "";
+  for (const q of qualities) {
+    const opt = document.createElement("option");
+    opt.value = String(q.height);
+    opt.textContent = q.label;
+    elements.qualitySelect.appendChild(opt);
+  }
+
+  const preferred = settings?.defaultQuality;
+  if (preferred && [...elements.qualitySelect.options].some((o) => o.value === preferred)) {
+    elements.qualitySelect.value = preferred;
+  }
+}
+
+function updateQualityVisibility() {
+  const isVideo = elements.typeSelect.value === "video";
+  elements.qualityField.classList.toggle("hidden", !isVideo);
+}
+
+function currentScope() {
+  if (lastResult?.kind === "playlist") return "playlist";
+  if (lastResult?.hasPlaylistContext) {
+    for (const radio of elements.scopeRadios) {
+      if (radio.checked) return radio.value;
+    }
+  }
+  return "single";
+}
+
+function persistDefaults() {
+  if (!settings) return;
+  settings.defaultQuality = elements.qualitySelect.value || "0";
+  const type = elements.typeSelect.value;
+  settings.defaultDownloadType = type === "video" ? "video" : "audio";
+  if (type === "mp3") settings.audioFormat = "mp3";
+  if (type === "m4a") settings.audioFormat = "best";
+  api.saveSettings(settings).catch(() => {});
+}
+
+async function startDownload() {
+  const typeValue = elements.typeSelect.value;
+  const mediaType = typeValue === "video" ? "video" : "audio";
+  const audioFormat = typeValue === "mp3" ? "mp3" : typeValue === "m4a" ? "best" : "";
+
+  const req = {
+    url: elements.urlInput.value.trim(),
+    scope: currentScope(),
+    mediaType,
+    quality: Number(elements.qualitySelect.value || "0"),
+    audioFormat,
+    outputDirectory: settings.outputDirectory || "",
+  };
+
+  try {
+    await api.startDownload(req);
+    setState(State.DOWNLOADING);
+    elements.progressBarFill.style.width = "0%";
+    elements.progressText.textContent = "Downloading…";
+    elements.progressDetail.textContent = "";
+  } catch (err) {
+    showError({ message: "Something went wrong starting the download.", detail: String(err) });
+  }
+}
+
+init();

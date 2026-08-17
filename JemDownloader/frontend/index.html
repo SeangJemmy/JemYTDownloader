@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8"/>
+    <meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+    <title>JemDownloader</title>
+    <link rel="stylesheet" href="./src/styles.css" />
+</head>
+<body>
+<div id="app">
+  <header class="app-header">
+    <h1>JemDownloader</h1>
+  </header>
+
+  <section id="startup-error" class="panel hidden">
+    <p id="startup-error-title" class="startup-error-title"></p>
+    <button id="startup-details-toggle" class="link-button">Show Details</button>
+    <pre id="startup-details" class="details hidden"></pre>
+  </section>
+
+  <main id="main-panel" class="panel hidden">
+    <div class="field">
+      <label for="url-input">Paste video or playlist link</label>
+      <input id="url-input" type="url" placeholder="https://..." autocomplete="off" spellcheck="false" />
+    </div>
+
+    <div id="analyzing-indicator" class="analyzing hidden" role="status">
+      <span class="spinner" aria-hidden="true"></span>
+      <span>Analyzing…</span>
+    </div>
+
+    <div id="error-panel" class="error-panel hidden" role="alert">
+      <p id="error-message"></p>
+      <button id="error-details-toggle" class="link-button hidden">Show Details</button>
+      <pre id="error-details" class="details hidden"></pre>
+    </div>
+
+    <div id="result-card" class="result-card hidden">
+      <div class="media-info">
+        <img id="thumbnail" class="thumbnail hidden" alt="" />
+        <div class="media-text">
+          <p id="media-title" class="media-title"></p>
+          <p id="media-meta" class="media-meta"></p>
+        </div>
+      </div>
+
+      <div id="playlist-context" class="field playlist-context hidden">
+        <p class="playlist-context-question">This video is part of a playlist</p>
+        <label class="radio"><input type="radio" name="scope" value="single" checked /> Download this video only</label>
+        <label class="radio"><input type="radio" name="scope" value="playlist" /> Download entire playlist</label>
+      </div>
+
+      <div id="quality-field" class="field">
+        <label for="quality-select">Quality</label>
+        <select id="quality-select"></select>
+      </div>
+
+      <div class="field">
+        <label for="type-select">Download as</label>
+        <select id="type-select">
+          <option value="video">Video (MP4)</option>
+          <option value="mp3">MP3</option>
+          <option value="m4a">M4A / Best Audio</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label>Save to</label>
+        <div class="save-to-row">
+          <span id="output-dir" class="output-dir"></span>
+          <button id="change-folder-btn" class="secondary-button">Change</button>
+        </div>
+      </div>
+
+      <button id="download-btn" class="primary-button">Download</button>
+    </div>
+
+    <div id="progress-panel" class="progress-panel hidden">
+      <div class="progress-bar-track">
+        <div id="progress-bar-fill" class="progress-bar-fill"></div>
+      </div>
+      <p id="progress-text" class="progress-text"></p>
+      <p id="progress-detail" class="progress-detail"></p>
+      <button id="cancel-btn" class="secondary-button">Cancel</button>
+    </div>
+
+    <div id="completed-panel" class="completed-panel hidden">
+      <p class="completed-message">✓ Download complete</p>
+      <button id="open-folder-btn" class="primary-button">Open Folder</button>
+      <button id="new-download-btn" class="link-button">Download another</button>
+    </div>
+
+    <div id="cancelled-panel" class="cancelled-panel hidden">
+      <p>Download cancelled.</p>
+      <button id="retry-btn" class="secondary-button">Try again</button>
+    </div>
+  </main>
+
+  <footer class="app-footer">
+    <button id="settings-btn" class="link-button">Settings</button>
+  </footer>
+
+  <div id="settings-modal" class="modal hidden">
+    <div class="modal-content">
+      <h2>Settings</h2>
+      <p id="current-version" class="current-version"></p>
+      <button id="check-update-btn" class="secondary-button">Check for downloader updates</button>
+      <p id="update-status" class="update-status"></p>
+      <button id="close-settings-btn" class="link-button">Close</button>
+    </div>
+  </div>
+</div>
+<script src="./src/main.js" type="module"></script>
+</body>
+</html>

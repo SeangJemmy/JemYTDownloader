@@ -1,0 +1,16 @@
+build/bin
+node_modules
+frontend/dist
+frontend/wailsjs
+dist/
+data/
+.DS_Store
+
+# Bundled helper binaries are fetched by a developer before building a
+# release (see binaries/README.md), not checked into version control.
+binaries/windows-amd64/*
+binaries/darwin-arm64/*
+binaries/darwin-amd64/*
+!binaries/windows-amd64/.gitkeep
+!binaries/darwin-arm64/.gitkeep
+!binaries/darwin-amd64/.gitkeep

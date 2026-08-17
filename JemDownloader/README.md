@@ -1,0 +1,172 @@
+# JemDownloader
+
+A small, portable desktop media downloader (Windows + macOS) built for a
+non-technical user: paste a link, pick a quality, download, open the folder.
+No Python, yt-dlp, FFmpeg, or terminal usage required by the end user —
+everything ships bundled.
+
+Built with [Wails](https://wails.io) (Go backend, plain HTML/CSS/JS
+frontend), driving [yt-dlp](https://github.com/yt-dlp/yt-dlp) and
+[FFmpeg](https://ffmpeg.org) under the hood.
+
+## Project layout
+
+```text
+internal/
+├── analyzer/    URL analysis (yt-dlp --dump-single-json) + quality normalization
+├── downloader/  Download command building, process management, progress parsing
+├── binaries/    Locates bundled yt-dlp/ffmpeg/ffprobe (dev + packaged layouts)
+├── config/      Local JSON settings
+├── updater/     yt-dlp self-update flow
+├── platform/    Default folders, "open in Finder/Explorer"
+└── logging/     Local app.log
+
+frontend/src/    Plain HTML/CSS/JS UI (state.js, api.js, app.js, styles.css)
+scripts/         Per-platform release build scripts
+binaries/        Where a developer places bundled yt-dlp/ffmpeg/ffprobe before building
+```
+
+## Development requirements
+
+- Go 1.25+
+- Node.js (for the Vite-built frontend)
+- The [Wails CLI](https://wails.io/docs/gettingstarted/installation): `go install github.com/wailsapp/wails/v2/cmd/wails@latest`
+- `yt-dlp`, `ffmpeg`, `ffprobe` available on your `PATH` (e.g. via Homebrew) —
+  only needed for local development; end users never install these
+
+## Running in development
+
+```bash
+wails dev
+```
+
+This runs a Vite dev server with hot reload for the frontend, and a live Go
+backend. In dev, the binary locator (`internal/binaries`) falls back to
+whatever `yt-dlp`/`ffmpeg`/`ffprobe` are on your `PATH` if it can't find a
+bundled copy next to the executable — that's expected and only applies to
+development.
+
+## Testing
+
+```bash
+go test ./...
+go vet ./...
+gofmt -l .
+```
+
+## Where helper binaries live
+
+`internal/binaries/locator.go` resolves `yt-dlp`, `ffmpeg`, and `ffprobe` by
+checking, in order:
+
+1. **Packaged macOS layout**: `JemDownloader.app/Contents/Resources/bin/<name>`
+2. **Windows portable / general layout**: `<app dir>/bin/<name>`
+3. **Development fallback**: the system `PATH` (via `exec.LookPath`) — never
+   used in a properly packaged release, since 1 or 2 always find the bundled
+   copy first.
+
+`internal/binaries.AppBaseDir()` handles the difference between a Windows
+portable folder (base dir = folder containing the `.exe`) and a macOS `.app`
+bundle (base dir = `Contents/`, resolved by walking up from
+`Contents/MacOS/<exe>`).
+
+Settings, logs, and the yt-dlp download archive live under a writable data
+directory (`internal/platform.AppDataDir()`):
+
+- **Windows**: `<app dir>/data` (portable-friendly, next to the `.exe`)
+- **macOS**: `~/Library/Application Support/JemDownloader` (keeps the signed
+  `.app` bundle itself untouched)
+
+## Building a release
+
+Bundled binaries are **not** checked into version control — see
+[`binaries/README.md`](binaries/README.md) for where to obtain them, then
+place them under `binaries/<platform>/` before running a build script.
+
+### macOS (Apple Silicon)
+
+```bash
+./scripts/build-macos-arm64.sh
+```
+
+Produces `dist/JemDownloader-macOS-arm64/JemDownloader.app`.
+
+### macOS (Intel)
+
+```bash
+./scripts/build-macos-amd64.sh
+```
+
+Produces `dist/JemDownloader-macOS-amd64/JemDownloader.app`.
+
+### Windows (amd64)
+
+Run from PowerShell, on Windows (or adapt for cross-compilation):
+
+```powershell
+./scripts/build-windows.ps1
+```
+
+Produces `dist/JemDownloader-Windows-amd64/` and
+`dist/JemDownloader-Windows-amd64.zip`, laid out as:
+
+```text
+JemDownloader-Windows-amd64/
+├── JemDownloader.exe
+├── bin/
+│   ├── yt-dlp.exe
+│   ├── ffmpeg.exe
+│   └── ffprobe.exe
+└── data/
+```
+
+End-user workflow: extract the ZIP, double-click `JemDownloader.exe`. No
+console window appears — Wails builds a GUI-subsystem executable by default,
+and yt-dlp/FFmpeg child processes are launched hidden
+(`internal/downloader/procattr_windows.go`).
+
+## Release layouts
+
+| Platform | Artifact | Contents |
+|---|---|---|
+| Windows | `JemDownloader-Windows-amd64.zip` | `.exe` + `bin/` + `data/` |
+| macOS (arm64) | `JemDownloader.app` (in `dist/JemDownloader-macOS-arm64/`) | Signed-ad-hoc app bundle with binaries in `Contents/Resources/bin/` |
+| macOS (amd64) | `JemDownloader.app` (in `dist/JemDownloader-macOS-amd64/`) | Same, Intel build |
+
+## Troubleshooting
+
+- **"JemDownloader is missing a required component"** on launch: one or more
+  of yt-dlp/ffmpeg/ffprobe wasn't found. For a packaged build, this means the
+  build script wasn't run with binaries in place — see `binaries/README.md`.
+- **A download fails with "the downloader engine may need an update"**:
+  YouTube's page format changed and the bundled yt-dlp doesn't understand it
+  yet. Use Settings → "Check for downloader updates" (only works against a
+  standalone yt-dlp binary release, not a pip-installed one).
+- **Log file**: `data/logs/app.log` next to a portable Windows build, or
+  `~/Library/Application Support/JemDownloader/logs/app.log` on macOS.
+
+## Windows signing notes
+
+The build script produces an **unsigned** executable. For public
+distribution, sign `JemDownloader.exe` with an Authenticode code-signing
+certificate (EV certificates avoid most SmartScreen warnings; standard OV
+certificates will still show a warning until enough reputation accrues).
+Signing is not required for local/personal use.
+
+## macOS signing/notarization notes
+
+`wails build` self-signs the app ad-hoc by default, which is sufficient to
+run it locally on the machine that built it. For distributing to other Macs
+without Gatekeeper blocking the app:
+
+1. Sign with a Developer ID Application certificate:
+   `codesign --deep --force --options runtime --sign "Developer ID Application: <Name> (<TeamID>)" JemDownloader.app`
+2. Notarize with `xcrun notarytool submit` and staple the ticket with
+   `xcrun stapler staple`.
+
+Signing/notarization is not required for local development builds.
+
+## What end users need
+
+Nothing. No Python, yt-dlp, FFmpeg, Go, Node.js, Homebrew, or terminal
+access — everything required is bundled inside the release artifact.
