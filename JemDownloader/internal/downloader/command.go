@@ -49,7 +49,7 @@ func qualitySelector(height int) string {
 // restriction is left to yt-dlp/the OS rather than forced ASCII-only names.
 func outputTemplate(outputDir string, scope Scope) string {
 	if scope == ScopePlaylist {
-		return filepath.Join(outputDir, "%(playlist_title)s", "%(playlist_index)03d - %(title)s.%(ext)s")
+		return filepath.Join(outputDir, "%(playlist_title)s", "%(title)s.%(ext)s")
 	}
 	return filepath.Join(outputDir, "%(title)s.%(ext)s")
 }
@@ -68,6 +68,9 @@ func commonArgs(req DownloadRequest, ffmpegLocation, archivePath string) []strin
 
 	if req.Scope == ScopePlaylist {
 		args = append(args, "--yes-playlist")
+		// A broken/unavailable/private video in a playlist must not stop
+		// the rest of the playlist from downloading.
+		args = append(args, "--ignore-errors")
 		// Only playlists use the download archive (spec section 16): it lets
 		// an interrupted playlist safely resume without re-fetching finished
 		// items. Applying it to single videos too would make a video

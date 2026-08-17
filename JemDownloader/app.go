@@ -247,23 +247,64 @@ func (a *App) StartDownload(req downloader.DownloadRequest) error {
 	return nil
 }
 
+// CompletedPayload is the "download:completed" event body. Skipped is
+// non-empty when one or more playlist items were unavailable/removed/private
+// but the rest of the playlist still downloaded (spec-adjacent: a single
+// broken video must not sink the whole playlist). DownloadedAny is false
+// when every attempted item was skipped, so the UI can say so plainly
+// instead of showing a checkmark for zero files.
+type CompletedPayload struct {
+	OutputDirectory string                   `json:"outputDirectory"`
+	Skipped         []downloader.SkippedItem `json:"skipped,omitempty"`
+	DownloadedAny   bool                     `json:"downloadedAny"`
+	Summary         string                   `json:"summary,omitempty"`
+}
+
 func (a *App) runDownload(req downloader.DownloadRequest, ytdlp string, args []string) {
 	recent := newRingBuffer(20)
+	var skipped []downloader.SkippedItem
+	sawFinishedItem := false
 
 	err := a.downloader.Run(a.ctx, ytdlp, args, func(line string) {
 		if progress, ok := downloader.ParseProgressLine(line); ok {
+			if progress.Status == "finished" {
+				sawFinishedItem = true
+			}
 			wailsRuntime.EventsEmit(a.ctx, "download:progress", progress)
 			return
+		}
+		if item, ok := downloader.ParseSkippedItemLine(line); ok {
+			skipped = append(skipped, item)
+			a.logger.Printf("download: skipped item %s: %s", item.ID, item.Reason)
 		}
 		recent.add(line)
 		a.logger.Println(line)
 	})
 
+	// A playlist that hits one or more unavailable/removed/private videos
+	// exits with a non-zero status even though yt-dlp kept going
+	// (--ignore-errors). A per-item skip is never treated as a failure that
+	// needs the user's attention — not even when every attempted item in
+	// this playlist turned out to be unavailable — only a genuinely
+	// unexpected error (network down, disk full, permission denied, ...)
+	// falls through to the error path below.
+	if err != nil && req.Scope == downloader.ScopePlaylist && len(skipped) > 0 {
+		a.logger.Printf("download: complete-with-skips url=%s skipped=%d downloadedAny=%v", req.URL, len(skipped), sawFinishedItem)
+		wailsRuntime.EventsEmit(a.ctx, "download:completed", CompletedPayload{
+			OutputDirectory: req.OutputDirectory,
+			Skipped:         skipped,
+			DownloadedAny:   sawFinishedItem,
+			Summary:         downloader.SummarizeSkipped(skipped),
+		})
+		return
+	}
+
 	switch {
 	case err == nil:
 		a.logger.Printf("download: complete url=%s", req.URL)
-		wailsRuntime.EventsEmit(a.ctx, "download:completed", map[string]string{
-			"outputDirectory": req.OutputDirectory,
+		wailsRuntime.EventsEmit(a.ctx, "download:completed", CompletedPayload{
+			OutputDirectory: req.OutputDirectory,
+			DownloadedAny:   true,
 		})
 	case errors.Is(err, downloader.ErrCancelled):
 		a.logger.Printf("download: cancelled url=%s", req.URL)

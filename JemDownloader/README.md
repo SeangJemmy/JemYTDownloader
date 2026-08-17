@@ -89,7 +89,12 @@ place them under `binaries/<platform>/` before running a build script.
 ./scripts/build-macos-arm64.sh
 ```
 
-Produces `dist/JemDownloader-macOS-arm64/JemDownloader.app`.
+Produces `dist/JemDownloader-macOS-arm64/JemDownloader.app` and
+`dist/JemDownloader-macOS-arm64.dmg` (the `.app` plus an `Applications`
+shortcut, ready to drag-install). If `binaries/darwin-arm64/lib` exists
+(dylibs bundled via `dylibbundler` — see `binaries/README.md`), it's copied
+into `Contents/Resources/bin/lib` and the app bundle is re-signed ad-hoc
+afterward.
 
 ### macOS (Intel)
 
@@ -97,41 +102,69 @@ Produces `dist/JemDownloader-macOS-arm64/JemDownloader.app`.
 ./scripts/build-macos-amd64.sh
 ```
 
-Produces `dist/JemDownloader-macOS-amd64/JemDownloader.app`.
+Produces `dist/JemDownloader-macOS-amd64/JemDownloader.app` and
+`dist/JemDownloader-macOS-amd64.dmg`.
 
 ### Windows (amd64)
 
-Run from PowerShell, on Windows (or adapt for cross-compilation):
+Run from PowerShell, on Windows (or adapt for cross-compilation — this has
+been verified to cross-compile and package from macOS too, using a
+Homebrew-built `makensis`):
 
 ```powershell
 ./scripts/build-windows.ps1
 ```
 
-Produces `dist/JemDownloader-Windows-amd64/` and
-`dist/JemDownloader-Windows-amd64.zip`, laid out as:
+Produces two artifacts:
 
-```text
-JemDownloader-Windows-amd64/
-├── JemDownloader.exe
-├── bin/
-│   ├── yt-dlp.exe
-│   ├── ffmpeg.exe
-│   └── ffprobe.exe
-└── data/
-```
+- `dist/JemDownloader-Windows-amd64-Portable.zip` — extract and run, no
+  install:
 
-End-user workflow: extract the ZIP, double-click `JemDownloader.exe`. No
-console window appears — Wails builds a GUI-subsystem executable by default,
-and yt-dlp/FFmpeg child processes are launched hidden
-(`internal/downloader/procattr_windows.go`).
+  ```text
+  JemDownloader-Windows-amd64/
+  ├── JemDownloader.exe
+  ├── bin/
+  │   ├── yt-dlp.exe
+  │   ├── ffmpeg.exe
+  │   └── ffprobe.exe
+  └── data/
+  ```
+
+- `dist/JemDownloader-Windows-amd64-Setup.exe` — an NSIS installer that
+  installs to `%PROGRAMFILES64%`, creates Start Menu/Desktop shortcuts, and
+  **includes a working uninstaller** (Add/Remove Programs, or
+  `Uninstall JemDownloader.exe` in the install folder) that removes
+  everything under the install directory. Built from
+  `build/windows/installer/project.nsi`.
+
+  Known limitation: because the install directory (which currently also
+  holds `data/` — settings, logs, the download archive) is wiped by both
+  uninstall *and* a reinstall-to-upgrade, settings don't survive an
+  installer-based upgrade today. Moving the installed (non-portable)
+  build's data directory to `%LOCALAPPDATA%\JemDownloader` would fix this;
+  it's called out as follow-up work, not yet implemented.
+
+  Known build-environment quirk: `project.nsi` sets `Unicode false`. NSIS's
+  own Unicode mode crashes `makensis` when built *on macOS*
+  ([upstream bug](https://sourceforge.net/p/nsis/bugs/1165/)) — ANSI mode
+  avoids it. This only affects the installer UI's own text rendering, not
+  the app (which handles Unicode/Khmer filenames independently via yt-dlp).
+  If you build this on a real Windows machine or a Windows CI runner, you
+  can switch it back to `Unicode true`.
+
+End-user workflow: extract the ZIP (or run the installer), double-click/launch
+`JemDownloader.exe`. No console window appears — Wails builds a
+GUI-subsystem executable by default, and yt-dlp/FFmpeg child processes are
+launched hidden (`internal/downloader/procattr_windows.go`).
 
 ## Release layouts
 
 | Platform | Artifact | Contents |
 |---|---|---|
-| Windows | `JemDownloader-Windows-amd64.zip` | `.exe` + `bin/` + `data/` |
-| macOS (arm64) | `JemDownloader.app` (in `dist/JemDownloader-macOS-arm64/`) | Signed-ad-hoc app bundle with binaries in `Contents/Resources/bin/` |
-| macOS (amd64) | `JemDownloader.app` (in `dist/JemDownloader-macOS-amd64/`) | Same, Intel build |
+| Windows | `JemDownloader-Windows-amd64-Portable.zip` | `.exe` + `bin/` + `data/`, no install |
+| Windows | `JemDownloader-Windows-amd64-Setup.exe` | NSIS installer, includes uninstaller |
+| macOS (arm64) | `JemDownloader-macOS-arm64.dmg` | `.app` (in `dist/JemDownloader-macOS-arm64/` too) + `Applications` shortcut |
+| macOS (amd64) | `JemDownloader-macOS-amd64.dmg` | Same, Intel build |
 
 ## Troubleshooting
 

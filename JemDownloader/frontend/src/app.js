@@ -1,4 +1,4 @@
-import { api, looksLikeHttpUrl, debounce } from "./api.js";
+import { api, looksLikeHttpUrl } from "./api.js";
 import {
   State,
   strings,
@@ -19,6 +19,7 @@ const elements = {
 
   mainPanel: el("main-panel"),
   urlInput: el("url-input"),
+  findBtn: el("find-btn"),
 
   analyzingIndicator: el("analyzing-indicator"),
 
@@ -51,6 +52,8 @@ const elements = {
   cancelBtn: el("cancel-btn"),
 
   completedPanel: el("completed-panel"),
+  completedMessage: el("completed-message"),
+  completedSkipped: el("completed-skipped"),
   openFolderBtn: el("open-folder-btn"),
   newDownloadBtn: el("new-download-btn"),
 
@@ -139,15 +142,14 @@ function wireEvents() {
     elements.startupDetails.classList.toggle("hidden");
   });
 
-  const debouncedAnalyze = debounce(() => triggerAnalyze(), 500);
-
+  // Analysis only starts when the user explicitly asks for it (Find button
+  // or Enter) — pasting a link alone no longer auto-triggers a lookup.
   elements.urlInput.addEventListener("input", () => {
     const value = elements.urlInput.value.trim();
-    if (!looksLikeHttpUrl(value)) {
-      if (state !== State.IDLE) setState(State.IDLE);
-      return;
+    elements.findBtn.disabled = !looksLikeHttpUrl(value);
+    if (!looksLikeHttpUrl(value) && state !== State.IDLE) {
+      setState(State.IDLE);
     }
-    debouncedAnalyze();
   });
 
   elements.urlInput.addEventListener("keydown", (evt) => {
@@ -156,6 +158,8 @@ function wireEvents() {
       triggerAnalyze();
     }
   });
+
+  elements.findBtn.addEventListener("click", () => triggerAnalyze());
 
   elements.errorDetailsToggle.addEventListener("click", () => {
     elements.errorDetails.classList.toggle("hidden");
@@ -187,6 +191,7 @@ function wireEvents() {
 
   elements.newDownloadBtn.addEventListener("click", () => {
     elements.urlInput.value = "";
+    elements.findBtn.disabled = true;
     lastResult = null;
     setState(State.IDLE);
     elements.urlInput.focus();
@@ -252,6 +257,26 @@ function wireDownloadEvents() {
 
   api.onDownloadCompleted((payload) => {
     lastCompletedDir = payload?.outputDirectory || settings.outputDirectory;
+
+    const skipped = payload?.skipped || [];
+    const downloadedAny = payload?.downloadedAny !== false;
+
+    elements.completedMessage.textContent = downloadedAny
+      ? "✓ Download complete"
+      : payload?.summary || "No videos in this playlist could be downloaded.";
+
+    if (skipped.length > 0) {
+      const label = skipped.length === 1 ? "1 video was skipped" : `${skipped.length} videos were skipped`;
+      const reasons = skipped.map((s) => `• ${s.friendlyReason || s.reason}`).join("\n");
+      elements.completedSkipped.textContent = downloadedAny ? `${label}:\n${reasons}` : reasons;
+      show(elements.completedSkipped);
+    } else {
+      hide(elements.completedSkipped);
+    }
+
+    // With nothing downloaded there's no folder worth opening yet.
+    elements.openFolderBtn.classList.toggle("hidden", !downloadedAny);
+
     setState(State.COMPLETED);
   });
 
@@ -272,12 +297,15 @@ async function triggerAnalyze() {
   const token = ++analyzeToken;
 
   setState(State.ANALYZING);
+  elements.findBtn.disabled = true;
 
   const response = await api.analyzeURL(url);
 
   if (token !== analyzeToken || elements.urlInput.value.trim() !== lastRequestedURL) {
     return; // superseded by a newer analysis
   }
+
+  elements.findBtn.disabled = !looksLikeHttpUrl(elements.urlInput.value.trim());
 
   if (response.error) {
     if (!response.error.message) return; // silently-superseded backend analysis

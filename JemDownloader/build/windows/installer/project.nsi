@@ -1,4 +1,10 @@
-Unicode true
+# Unicode NSIS installers crash makensis when built on macOS (upstream NSIS
+# bug: https://sourceforge.net/p/nsis/bugs/1165/ - libc++abi bad_alloc).
+# ANSI mode avoids it; it only affects the installer UI chrome, not the app
+# itself (which handles Unicode/Khmer filenames independently via yt-dlp).
+# Re-enable "Unicode true" if this installer is ever built on a real Windows
+# machine or a Windows CI runner instead.
+Unicode false
 
 ####
 ## Please note: Template replacements don't work in this file. They are provided with default defines like
@@ -71,7 +77,7 @@ ManifestDPIAware true
 #!finalize 'signtool --file "%1"'
 
 Name "${INFO_PRODUCTNAME}"
-OutFile "..\..\bin\${INFO_PROJECTNAME}-${ARCH}-installer.exe" # Name of the installer's file.
+OutFile "..\..\bin\${INFO_PROJECTNAME}-Windows-${ARCH}-Setup.exe" # Name of the installer's file.
 !ifdef WAILS_INSTALL_SCOPE
   !if "${WAILS_INSTALL_SCOPE}" == "user"
     InstallDir "$LOCALAPPDATA\Programs\${INFO_PRODUCTNAME}"
@@ -95,6 +101,19 @@ Section
     SetOutPath $INSTDIR
 
     !insertmacro wails.files
+
+    # Bundle the helper binaries (yt-dlp/ffmpeg/ffprobe) so the installed
+    # app needs nothing else on the target machine (spec: no Python/FFmpeg/
+    # yt-dlp install required). internal/binaries.locator looks for these
+    # under "<app dir>\bin\".
+    SetOutPath "$INSTDIR\bin"
+    File "..\..\..\binaries\windows-amd64\yt-dlp.exe"
+    File "..\..\..\binaries\windows-amd64\ffmpeg.exe"
+    File "..\..\..\binaries\windows-amd64\ffprobe.exe"
+
+    CreateDirectory "$INSTDIR\data"
+
+    SetOutPath $INSTDIR
 
     CreateShortcut "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
     CreateShortCut "$DESKTOP\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"

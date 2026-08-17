@@ -17,7 +17,8 @@ binaries/
 ├── darwin-arm64/
 │   ├── yt-dlp
 │   ├── ffmpeg
-│   └── ffprobe
+│   ├── ffprobe
+│   └── lib/            # only if ffmpeg/ffprobe aren't already static — see below
 └── darwin-amd64/
     ├── yt-dlp
     ├── ffmpeg
@@ -45,14 +46,47 @@ https://github.com/yt-dlp/yt-dlp/releases/latest
 
 ### FFmpeg / ffprobe
 
-- Windows: a reputable static Windows build, e.g. from
-  `https://www.gyan.dev/ffmpeg/builds/` (the "release essentials" build
-  includes `ffmpeg.exe` and `ffprobe.exe`).
-- macOS: a static build for the target architecture, e.g. from
-  `https://evermeet.cx/ffmpeg/` (separate downloads for `ffmpeg` and
-  `ffprobe`), or build/obtain arch-specific binaries via Homebrew on a
-  matching machine (`brew install ffmpeg`, then copy the binaries out of
-  `$(brew --prefix)/bin`).
+Windows: a static build, e.g. from `https://www.gyan.dev/ffmpeg/builds/`
+(the "release essentials" zip has `bin/ffmpeg.exe` + `bin/ffprobe.exe`), or
+a GitHub-hosted static build from
+`https://github.com/BtbN/FFmpeg-Builds/releases` (look for a
+`*-win64-lgpl*.zip` or `*-win64-gpl*.zip` asset — LGPL avoids GPL licensing
+obligations if that matters for your release; both ship statically-linked
+`ffmpeg.exe`/`ffprobe.exe` under `bin/`). The GitHub-hosted build tends to
+download much faster than gyan.dev in some environments.
+
+macOS Intel (amd64): a static build from `https://evermeet.cx/ffmpeg/` —
+use the direct `evermeet.cx`-hosted zip URLs from
+`https://evermeet.cx/ffmpeg/info/ffmpeg/release` and
+`https://evermeet.cx/ffmpeg/info/ffprobe/release` (avoid the `/getrelease/`
+shorthand endpoint, which redirects through third-party mirrors). These
+builds only depend on macOS system frameworks — no extra steps needed.
+
+macOS Apple Silicon (arm64): Homebrew's `ffmpeg`/`ffprobe`
+(`brew install ffmpeg`) are native arm64 but **dynamically linked** against
+other Homebrew dylibs (`/opt/homebrew/...`), so they won't run standalone on
+a machine without the same Homebrew packages installed. Make them
+standalone with `dylibbundler` (`brew install dylibbundler`), which copies
+the dependency dylibs alongside the binaries and rewrites their load paths:
+
+```bash
+cp "$(brew --prefix ffmpeg)/bin/ffmpeg" "$(brew --prefix ffmpeg)/bin/ffprobe" binaries/darwin-arm64/
+chmod +w binaries/darwin-arm64/ffmpeg binaries/darwin-arm64/ffprobe
+dylibbundler -od -b \
+  -x binaries/darwin-arm64/ffmpeg \
+  -x binaries/darwin-arm64/ffprobe \
+  -d binaries/darwin-arm64/lib \
+  -p '@executable_path/lib/'
+```
+
+Verify it worked (should print nothing, and run standalone):
+
+```bash
+otool -L binaries/darwin-arm64/ffmpeg | grep homebrew   # expect no output
+```
+
+`scripts/build-macos-arm64.sh` automatically copies `binaries/darwin-arm64/lib`
+into the app bundle and re-signs it if that directory exists.
 
 After placing binaries, make sure the macOS ones are executable:
 

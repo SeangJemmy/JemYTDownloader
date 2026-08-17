@@ -31,10 +31,28 @@ cp "$BIN_SRC/ffmpeg" "$RESOURCES_BIN/ffmpeg"
 cp "$BIN_SRC/ffprobe" "$RESOURCES_BIN/ffprobe"
 chmod +x "$RESOURCES_BIN"/yt-dlp "$RESOURCES_BIN"/ffmpeg "$RESOURCES_BIN"/ffprobe
 
+if [ -d "$BIN_SRC/lib" ]; then
+  echo "==> Bundling dylibs into $RESOURCES_BIN/lib"
+  cp -R "$BIN_SRC/lib" "$RESOURCES_BIN/lib"
+fi
+
+echo "==> Re-signing app bundle (ad-hoc) after adding binaries"
+codesign --force --deep --sign - "$APP_PATH"
+
 DIST_DIR="$ROOT_DIR/dist/JemDownloader-macOS-amd64"
 rm -rf "$DIST_DIR"
 mkdir -p "$DIST_DIR"
 cp -R "$APP_PATH" "$DIST_DIR/"
 
+DMG_PATH="$ROOT_DIR/dist/JemDownloader-macOS-amd64.dmg"
+echo "==> Creating $DMG_PATH"
+rm -f "$DMG_PATH"
+STAGING_DIR=$(mktemp -d)
+cp -R "$APP_PATH" "$STAGING_DIR/"
+ln -s /Applications "$STAGING_DIR/Applications"
+hdiutil create -volname "$APP_NAME" -srcfolder "$STAGING_DIR" -ov -format UDZO "$DMG_PATH" >/dev/null
+rm -rf "$STAGING_DIR"
+
 echo "==> Done: $DIST_DIR/$APP_NAME.app"
+echo "==> Done: $DMG_PATH"
 echo "Note: this build is only ad-hoc/self-signed. See README.md for code signing and notarization notes before distributing it."

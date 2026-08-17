@@ -15,7 +15,7 @@ foreach ($name in @("yt-dlp.exe", "ffmpeg.exe", "ffprobe.exe")) {
     }
 }
 
-Write-Host "==> Building $AppName for windows/amd64"
+Write-Host "==> Building $AppName portable exe for windows/amd64"
 Set-Location $RootDir
 wails build -platform windows/amd64 -clean
 
@@ -33,11 +33,20 @@ Write-Host "==> Assembling portable folder at $DistDir"
 Copy-Item $BuiltExe (Join-Path $DistDir "$AppName.exe")
 Copy-Item (Join-Path $BinSrc "*") (Join-Path $DistDir "bin")
 
-$ZipPath = Join-Path $RootDir "dist\JemDownloader-Windows-amd64.zip"
+$ZipPath = Join-Path $RootDir "dist\JemDownloader-Windows-amd64-Portable.zip"
 if (Test-Path $ZipPath) {
     Remove-Item -Force $ZipPath
 }
 Compress-Archive -Path $DistDir -DestinationPath $ZipPath
 
 Write-Host "==> Done: $ZipPath"
-Write-Host "Note: this build is unsigned. See README.md for Windows signing notes before distributing it."
+
+Write-Host "==> Building installer (Setup.exe) via NSIS"
+wails build -platform windows/amd64 -nsis
+
+$BuiltInstaller = Join-Path $RootDir "build\bin\$AppName-Windows-amd64-Setup.exe"
+$InstallerDist = Join-Path $RootDir "dist\$AppName-Windows-amd64-Setup.exe"
+Copy-Item $BuiltInstaller $InstallerDist -Force
+
+Write-Host "==> Done: $InstallerDist"
+Write-Host "Note: these builds are unsigned. See README.md for Windows signing notes before distributing them."

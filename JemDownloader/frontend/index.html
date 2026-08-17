@@ -21,7 +21,10 @@
   <main id="main-panel" class="panel hidden">
     <div class="field">
       <label for="url-input">Paste video or playlist link</label>
-      <input id="url-input" type="url" placeholder="https://..." autocomplete="off" spellcheck="false" />
+      <div class="url-row">
+        <input id="url-input" type="url" placeholder="https://..." autocomplete="off" spellcheck="false" />
+        <button id="find-btn" class="secondary-button" disabled>Find</button>
+      </div>
     </div>
 
     <div id="analyzing-indicator" class="analyzing hidden" role="status">
@@ -85,7 +88,8 @@
     </div>
 
     <div id="completed-panel" class="completed-panel hidden">
-      <p class="completed-message">✓ Download complete</p>
+      <p id="completed-message" class="completed-message">✓ Download complete</p>
+      <div id="completed-skipped" class="completed-skipped hidden"></div>
       <button id="open-folder-btn" class="primary-button">Open Folder</button>
       <button id="new-download-btn" class="link-button">Download another</button>
     </div>
