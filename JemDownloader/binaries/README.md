@@ -32,17 +32,26 @@ mirrors.
 
 ### yt-dlp
 
-Download the platform-specific standalone binary from the official releases
-page:
+**Use the nightly channel, not the stable releases page.** yt-dlp's stable
+channel can lag YouTube's own changes by weeks; during that gap, downloads
+can fail entirely (not intermittently — every video, every attempt). See
+`../THIRD_PARTY_VERSIONS.md` for the specific incident that drove this
+(YouTube blocking the `android_vr` client with a blanket 403, fixed on
+nightly weeks before it reached stable). Get it from:
 
 ```text
-https://github.com/yt-dlp/yt-dlp/releases/latest
+https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/latest
 ```
 
 - Windows: `yt-dlp.exe`
 - macOS (either arch): `yt-dlp_macos` — rename to `yt-dlp` after download.
   (The single `yt-dlp_macos` build is a universal2 binary and works for both
   darwin-arm64 and darwin-amd64.)
+
+Before trusting a refreshed binary, actually download a real video with it
+— don't just compare version numbers. If a stable release has since caught
+up and you'd rather track that instead, update
+`internal/updater/ytdlp.go`'s `--update-to nightly` back to `stable`.
 
 ### FFmpeg / ffprobe
 

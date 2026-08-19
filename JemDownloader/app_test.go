@@ -24,10 +24,12 @@ func TestLooksLikeTransientDownloadError(t *testing.T) {
 	cases := map[string]bool{
 		"ERROR: unable to download video data: HTTP Error 403: Forbidden":                                                 true,
 		"[youtube] Extracting URL: https://youtu.be/abc\nERROR: unable to download video data: HTTP Error 403: Forbidden": true,
+		"ERROR: [youtube] 020g-0hhCAU: This video is not available":                                                       true,
 		"ERROR: [youtube] abc123: Private video. Sign in if you've been granted access":                                   false,
 		"ERROR: This video is unavailable":                                                                                false,
-		"No space left on device":                                                                                         false,
-		"":                                                                                                                false,
+		"ERROR: [youtube] abc123: Video unavailable. This video has been removed by the uploader":                         false,
+		"No space left on device": false,
+		"":                        false,
 	}
 	for output, want := range cases {
 		if got := looksLikeTransientDownloadError(output); got != want {

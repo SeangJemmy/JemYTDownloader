@@ -455,6 +455,30 @@ select:disabled {
   margin: 0 0 8px;
 }
 
+.log-actions,
+.log-viewer-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.log-viewer {
+  margin-top: 8px;
+}
+
+.log-content {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 11px;
+  background: rgba(0, 0, 0, 0.04);
+  border-radius: 6px;
+  padding: 8px;
+  margin: 8px 0;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
 .startup-error-title {
   white-space: pre-line;
   font-weight: 600;

@@ -16,6 +16,8 @@ import {
   ConvertForCompatibility,
   ChooseVideoFile,
   ProbeFileCompatibility,
+  GetLogContents,
+  OpenLogDirectory,
 } from "../wailsjs/go/main/App";
 
 import { EventsOn } from "../wailsjs/runtime/runtime";
@@ -34,6 +36,8 @@ export const api = {
   convertForCompatibility: (paths) => ConvertForCompatibility(paths),
   chooseVideoFile: () => ChooseVideoFile(),
   probeFileCompatibility: (path) => ProbeFileCompatibility(path),
+  getLogContents: () => GetLogContents(),
+  openLogDirectory: () => OpenLogDirectory(),
 
   onDownloadProgress: (handler) => EventsOn("download:progress", handler),
   onDownloadCompleted: (handler) => EventsOn("download:completed", handler),

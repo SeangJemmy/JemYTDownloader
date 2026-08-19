@@ -57,7 +57,13 @@ func Update(ytDlpPath string) (*UpdateInfo, error) {
 	defer os.Remove(backupPath)
 
 	var stdout, stderr bytes.Buffer
-	cmd := exec.Command(ytDlpPath, "--update-to", "stable")
+	// "nightly", not "stable": yt-dlp's stable channel can lag YouTube's
+	// own changes by weeks, and during that gap downloads can fail
+	// outright (e.g. the android_vr client 403 fixed only on nightly as of
+	// 2026.08 — https://github.com/yt-dlp/yt-dlp/issues/17456). The
+	// maintainers' own guidance for exactly this failure mode is to track
+	// nightly. Revisit once a stable release reliably keeps pace again.
+	cmd := exec.Command(ytDlpPath, "--update-to", "nightly")
 	platform.HideConsoleWindow(cmd)
 	platform.ForceUTF8Env(cmd)
 	cmd.Stdout = &stdout

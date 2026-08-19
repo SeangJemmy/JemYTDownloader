@@ -139,6 +139,22 @@
         <p id="convert-file-progress-text" class="progress-text"></p>
       </div>
 
+      <hr class="settings-divider" />
+
+      <p class="settings-section-label">Troubleshooting</p>
+      <div class="log-actions">
+        <button id="view-log-btn" class="secondary-button">View Log</button>
+        <button id="open-log-folder-btn" class="link-button">Open log folder</button>
+      </div>
+      <div id="log-viewer" class="log-viewer hidden">
+        <pre id="log-content" class="log-content"></pre>
+        <div class="log-viewer-actions">
+          <button id="copy-log-btn" class="secondary-button">Copy to Clipboard</button>
+          <button id="refresh-log-btn" class="link-button">Refresh</button>
+        </div>
+        <p id="log-status" class="update-status"></p>
+      </div>
+
       <button id="close-settings-btn" class="link-button">Close</button>
     </div>
   </div>

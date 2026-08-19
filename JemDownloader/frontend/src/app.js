@@ -80,6 +80,14 @@ const elements = {
   convertFileProgress: el("convert-file-progress"),
   convertFileProgressFill: el("convert-file-progress-fill"),
   convertFileProgressText: el("convert-file-progress-text"),
+
+  viewLogBtn: el("view-log-btn"),
+  openLogFolderBtn: el("open-log-folder-btn"),
+  logViewer: el("log-viewer"),
+  logContent: el("log-content"),
+  copyLogBtn: el("copy-log-btn"),
+  refreshLogBtn: el("refresh-log-btn"),
+  logStatus: el("log-status"),
 };
 
 let state = State.IDLE;
@@ -327,6 +335,8 @@ function wireEvents() {
     show(elements.settingsModal);
     elements.currentVersion.textContent = "";
     elements.updateStatus.textContent = "";
+    hide(elements.logViewer);
+    elements.logStatus.textContent = "";
     try {
       const info = await api.checkYtDlpUpdate();
       elements.currentVersion.textContent = `Current version: ${info.currentVersion}`;
@@ -352,6 +362,48 @@ function wireEvents() {
       elements.checkUpdateBtn.disabled = false;
     }
   });
+
+  elements.viewLogBtn.addEventListener("click", async () => {
+    if (!elements.logViewer.classList.contains("hidden")) {
+      hide(elements.logViewer);
+      return;
+    }
+    show(elements.logViewer);
+    await loadLogContents();
+  });
+
+  elements.refreshLogBtn.addEventListener("click", loadLogContents);
+
+  elements.copyLogBtn.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(elements.logContent.textContent);
+      elements.logStatus.textContent = "Copied to clipboard.";
+    } catch (err) {
+      elements.logStatus.textContent = `Couldn't copy: ${err}`;
+    }
+  });
+
+  elements.openLogFolderBtn.addEventListener("click", async () => {
+    try {
+      await api.openLogDirectory();
+    } catch (err) {
+      elements.logStatus.textContent = String(err);
+    }
+  });
+}
+
+// Fetches and displays the log file's contents in the Settings log viewer,
+// scrolled to the most recent (bottom) entries.
+async function loadLogContents() {
+  elements.logStatus.textContent = "Loading…";
+  try {
+    const contents = await api.getLogContents();
+    elements.logContent.textContent = contents || "No log entries yet.";
+    elements.logStatus.textContent = "";
+    elements.logContent.scrollTop = elements.logContent.scrollHeight;
+  } catch (err) {
+    elements.logStatus.textContent = String(err);
+  }
 }
 
 function wireDownloadEvents() {

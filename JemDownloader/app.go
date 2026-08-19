@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -302,13 +303,27 @@ func retryBackoffFor(attempt int) time.Duration {
 	return backoff
 }
 
-// looksLikeTransientDownloadError reports whether recentOutput matches
-// YouTube's transient download-URL 403, as opposed to a genuine, permanent
+// looksLikeTransientDownloadError reports whether recentOutput matches a
+// known-transient YouTube failure, as opposed to a genuine, permanent
 // failure (disk full, permission denied, video actually unavailable, ...)
 // that retrying identically would never fix.
+//
+// Two patterns, both observed in practice to often succeed on a plain
+// retry with no other change:
+//   - "unable to download video data ... 403": a signed download URL that
+//     expired or got throttled.
+//   - "this video is not available": yt-dlp tries several YouTube "player
+//     clients" (web, android_vr, visionos, ...) and some are currently
+//     unreliable/blocked; a different client picked on retry often works
+//     for the exact same video. (Deliberately distinct from "Video
+//     unavailable" / "has been removed", which mean the video is actually
+//     gone and are treated as permanent in friendlyDownloadError.)
 func looksLikeTransientDownloadError(recentOutput string) bool {
 	lower := strings.ToLower(recentOutput)
-	return strings.Contains(lower, "unable to download video data") && strings.Contains(lower, "403")
+	if strings.Contains(lower, "unable to download video data") && strings.Contains(lower, "403") {
+		return true
+	}
+	return strings.Contains(lower, "this video is not available")
 }
 
 func (a *App) runDownload(req downloader.DownloadRequest, ytdlp, ffprobePath string, args []string) {
@@ -637,6 +652,40 @@ func (a *App) OpenOutputDirectory(path string) error {
 	return platform.OpenFolder(path)
 }
 
+// maxLogViewBytes caps how much of the log file GetLogContents returns, so
+// the in-app viewer stays responsive even if the file has grown close to
+// logging's own rotation threshold.
+const maxLogViewBytes = 200 * 1024
+
+// GetLogContents returns the most recent portion of the app's log file for
+// the in-app log viewer (Settings > View Log). An empty string (no error)
+// means no log has been written yet.
+func (a *App) GetLogContents() (string, error) {
+	data, err := os.ReadFile(filepath.Join(a.dataDir, "logs", "app.log"))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", nil
+		}
+		return "", fmt.Errorf("reading log file: %w", err)
+	}
+
+	if len(data) > maxLogViewBytes {
+		data = data[len(data)-maxLogViewBytes:]
+		if idx := bytes.IndexByte(data, '\n'); idx >= 0 {
+			data = data[idx+1:]
+		}
+	}
+
+	return string(data), nil
+}
+
+// OpenLogDirectory reveals the folder containing the app's log file in
+// Finder/Explorer, so a log file can be found and sent to support without
+// hunting for it.
+func (a *App) OpenLogDirectory() error {
+	return platform.OpenFolder(filepath.Join(a.dataDir, "logs"))
+}
+
 func (a *App) GetSettings() (config.Settings, error) {
 	a.settingsMu.Lock()
 	defer a.settingsMu.Unlock()
@@ -715,8 +764,10 @@ func friendlyDownloadError(err error, recentOutput string) FriendlyError {
 		return FriendlyError{Message: "There isn't enough free storage in the selected folder.", Detail: recentOutput}
 	case strings.Contains(lower, "permission denied") || strings.Contains(lower, "errno 13"):
 		return FriendlyError{Message: "JemDownloader can't write to this folder. Choose another folder.", Detail: recentOutput}
-	case looksLikeTransientDownloadError(recentOutput):
+	case strings.Contains(lower, "unable to download video data") && strings.Contains(lower, "403"):
 		return FriendlyError{Message: "YouTube is temporarily limiting downloads from your connection. Wait a few minutes and try again.", Detail: recentOutput}
+	case strings.Contains(lower, "this video is not available"):
+		return FriendlyError{Message: "Couldn't reach this video after several attempts. It may be temporarily unavailable — try again shortly.", Detail: recentOutput}
 	case strings.Contains(lower, "unable to download webpage") || strings.Contains(lower, "urlopen error") || strings.Contains(lower, "network"):
 		return FriendlyError{Message: "Connection failed. Check your internet connection and try again.", Detail: recentOutput}
 	case strings.Contains(lower, "sign in") || strings.Contains(lower, "private video"):
